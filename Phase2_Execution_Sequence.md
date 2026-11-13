@@ -55,13 +55,13 @@
 ## Stage 5: Online Deployment (Netlify + Render)
 - [x] **I do:**
   1. Add production CORS config, `render.yaml`, and `netlify.toml` (SPA redirect rules).
-- [ ] **You do:**
+- [x] **You do:**
   1. Create a **Render** Web Service pointing to `server/` and add the `.env` variables in Render's Environment tab.
   2. Update your **Netlify** site to build `client/` with `VITE_API_URL=<your-render-url>`.
-- [ ] **Both:** Verify the live online URLs work cleanly across all 5 roles.
+- [x] **Both:** Verify the live online URLs work cleanly across all 5 roles.
 
 ---
 
 ## Stage 6: Regenerate `ERD.md` (Optional, for Thesis Paper)
-- [ ] **I do:**
+- [x] **I do:**
   1. Generate a clean, accurate `ERD.md` directly from our final Prisma PostgreSQL schema so your thesis documentation matches the real database 1-to-1.
