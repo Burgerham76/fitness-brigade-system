@@ -21,6 +21,21 @@ const FALLBACK_WORKOUTS = {
   ],
 };
 
+// GET /api/workouts — Member's saved workout programs (latest first)
+router.get('/', verifyToken, requireRole('MEMBER'), async (req, res) => {
+  try {
+    const programs = await prisma.workoutProgram.findMany({
+      where: { userId: req.user.id },
+      orderBy: { createdAt: 'desc' },
+      take: 10,
+    });
+    res.json({ programs });
+  } catch (err) {
+    console.error('Workouts list error:', err);
+    res.status(500).json({ error: 'Failed to load workout programs.' });
+  }
+});
+
 // POST /api/workouts/generate — MVP structured plan (Gemini AI integration ready for Final Defense)
 router.post('/generate', verifyToken, requireRole('MEMBER'), requireActiveMember, async (req, res) => {
   try {
@@ -31,7 +46,22 @@ router.post('/generate', verifyToken, requireRole('MEMBER'), requireActiveMember
     const h = heightCm / 100;
     const bmi = Number((weightKg / (h * h)).toFixed(1));
 
-    const planJson = FALLBACK_WORKOUTS[goal] || FALLBACK_WORKOUTS['General Fitness'];
+    const basePlan = [...(FALLBACK_WORKOUTS[goal] || FALLBACK_WORKOUTS['General Fitness'])];
+    if (daysPerWeek >= 4 && basePlan.length < 4) {
+      basePlan.push({
+        day: 'Day 4 — Core & Conditioning',
+        focus: 'Abs, Mobility & Cardio',
+        exercises: ['Hanging Leg Raise 3x12', 'Cable Woodchopper 3x12', 'Incline Treadmill Walk 20 min', 'Foam Roll & Stretch 10 min'],
+      });
+    }
+    if (daysPerWeek >= 5 && basePlan.length < 5) {
+      basePlan.push({
+        day: 'Day 5 — Weak-Point & Pump',
+        focus: 'Arms, Shoulders & Recovery',
+        exercises: ['Lateral Raise 4x15', 'EZ-Bar Curl 3x12', 'Rope Pushdown 3x12', 'Light Cycling 15 min'],
+      });
+    }
+    const planJson = basePlan.slice(0, Math.max(2, daysPerWeek));
 
     const saved = await prisma.workoutProgram.create({
       data: {

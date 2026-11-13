@@ -65,11 +65,14 @@ export function StoreProvider({ children }) {
 
     const canSeeMembers = ['STAFF', 'ADMIN', 'OWNER'].includes(user.role);
     const isAdmin = user.role === 'ADMIN';
+    const isMember = user.role === 'MEMBER';
 
     if (canSeeMembers) requests.push(apiFetch('/users/members'));
     if (isAdmin) requests.push(apiFetch('/users/personnel'));
+    if (isMember) requests.push(apiFetch('/workouts'));
 
     const results = await Promise.all(requests);
+    let idx = 8;
     const [
       settingsRes,
       notifRes,
@@ -79,9 +82,10 @@ export function StoreProvider({ children }) {
       attRes,
       payRes,
       trainersRes,
-      membersRes,
-      personnelRes,
     ] = results;
+    const membersRes = canSeeMembers ? results[idx++] : null;
+    const personnelRes = isAdmin ? results[idx++] : null;
+    const workoutsRes = isMember ? results[idx++] : null;
 
     // Merge unique users by id so every view's state.users.filter(...) works seamlessly
     const userMap = new Map();
@@ -98,6 +102,7 @@ export function StoreProvider({ children }) {
       equipment: eqRes?.equipment || [],
       attendance: attRes?.attendance || [],
       payments: payRes?.payments || [],
+      workouts: workoutsRes?.programs || [],
       users: Array.from(userMap.values()),
     });
   }, [currentUser]);
@@ -264,6 +269,9 @@ export function StoreProvider({ children }) {
         method: 'POST',
         body: { heightCm, weightKg, goal, daysPerWeek },
       });
+      if (data.program) {
+        setState((s) => ({ ...s, workouts: [data.program, ...(s.workouts || [])] }));
+      }
       showToast('Workout program generated.');
       return data.program?.planJson || [];
     } catch (err) {

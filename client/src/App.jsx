@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { StoreProvider, useStore } from './services/store';
 import AppShell from './components/layout/AppShell';
 import { Toast } from './components/ui/Primitives';
@@ -13,6 +13,10 @@ import ProfileView from './pages/shared/ProfileView';
 function MainRouter() {
   const { currentUser, toast } = useStore();
   const [activeTab, setActiveTab] = useState('dashboard');
+
+  useEffect(() => {
+    setActiveTab('dashboard');
+  }, [currentUser?.id]);
 
   if (!currentUser) {
     return (

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
@@ -56,12 +56,23 @@ export default function MemberViews({ activeTab, setActiveTab }) {
   const [coachSlot, setCoachSlot] = useState('');
   const [coachNotes, setCoachNotes] = useState('');
 
-  // AI Workout UI state
-  const [heightCm, setHeightCm] = useState('170');
-  const [weightKg, setWeightKg] = useState('70');
-  const [goal, setGoal] = useState('Muscle Gain');
-  const [daysPerWeek, setDaysPerWeek] = useState('3');
-  const [generatedPlan, setGeneratedPlan] = useState(null);
+  // AI Workout UI state (hydrated from latest saved program in PostgreSQL)
+  const latestWorkout = state.workouts?.[0];
+  const [heightCm, setHeightCm] = useState(() => (latestWorkout ? String(latestWorkout.heightCm) : '170'));
+  const [weightKg, setWeightKg] = useState(() => (latestWorkout ? String(latestWorkout.weightKg) : '70'));
+  const [goal, setGoal] = useState(() => latestWorkout?.goal || 'Muscle Gain');
+  const [daysPerWeek, setDaysPerWeek] = useState(() => (latestWorkout ? String(latestWorkout.daysPerWeek) : '3'));
+  const [generatedPlan, setGeneratedPlan] = useState(() => latestWorkout?.planJson || null);
+
+  useEffect(() => {
+    if (latestWorkout) {
+      setHeightCm(String(latestWorkout.heightCm));
+      setWeightKg(String(latestWorkout.weightKg));
+      setGoal(latestWorkout.goal);
+      setDaysPerWeek(String(latestWorkout.daysPerWeek));
+      setGeneratedPlan(latestWorkout.planJson);
+    }
+  }, [latestWorkout?.id]);
 
   const isActive = currentUser?.status === 'ACTIVE';
   const daysLeft = getDaysRemaining(currentUser?.membershipEnd);
@@ -543,7 +554,10 @@ export default function MemberViews({ activeTab, setActiveTab }) {
                             key={d}
                             className="px-2.5 py-1 rounded-md bg-zinc-100 text-zinc-700 text-xs font-medium"
                           >
-                            {d.slice(0, 3)}: {sched[d][0]}–{sched[d][sched[d].length - 1]}
+                            {d.slice(0, 3)}:{' '}
+                            {sched[d].length === 1
+                              ? sched[d][0]
+                              : `${sched[d][0]}–${sched[d][sched[d].length - 1]}`}
                           </span>
                         ))}
                       </div>
@@ -628,7 +642,7 @@ export default function MemberViews({ activeTab, setActiveTab }) {
     <div className="space-y-6">
       <PageHeader
         title="AI Workout Planner"
-        subtitle="Personalized weekly training split based on your BMI, goal, and availability. (UI Preview — Gemini API wires in Phase 2)"
+        subtitle="Personalized weekly training split based on your BMI, goal, and availability."
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
