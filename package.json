@@ -1,0 +1,10 @@
+{
+  "name": "fitness-brigade-system-prototype",
+  "version": "1.0.0",
+  "description": "Fitness Brigade Gym Management System Prototype (HTML/JS/CSS)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  }
+}
+
