@@ -1,0 +1,66 @@
+import 'dotenv/config';
+import express from 'express';
+import cors from 'cors';
+import prisma from './config/prisma.js';
+import authRoutes from './routes/auth.js';
+import attendanceRoutes from './routes/attendance.js';
+import paymentRoutes from './routes/payments.js';
+import userRoutes from './routes/users.js';
+import coachingRoutes from './routes/coaching.js';
+import adminRoutes from './routes/admin.js';
+import ownerRoutes from './routes/owner.js';
+import workoutRoutes from './routes/workouts.js';
+
+const app = express();
+const PORT = process.env.PORT || 5000;
+
+const allowedOrigins = (process.env.CLIENT_URL || 'http://localhost:5173')
+  .split(',')
+  .map((o) => o.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin) return callback(null, true);
+      const normalized = origin.replace(/\/+$/, '');
+      if (allowedOrigins.includes(normalized)) {
+        return callback(null, true);
+      }
+      return callback(new Error(`Origin ${origin} not allowed by CORS`));
+    },
+    credentials: true,
+  })
+);
+app.use(express.json({ limit: '10mb' }));
+
+app.get('/api/health', async (_req, res) => {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    res.json({ ok: true, db: 'connected' });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.get('/api/settings/public', async (_req, res) => {
+  try {
+    const settings = await prisma.systemSetting.findUnique({ where: { id: 1 } });
+    res.json({ settings });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to load public settings.' });
+  }
+});
+
+app.use('/api/auth', authRoutes);
+app.use('/api/attendance', attendanceRoutes);
+app.use('/api/payments', paymentRoutes);
+app.use('/api/users', userRoutes);
+app.use('/api/coaching', coachingRoutes);
+app.use('/api/owner', ownerRoutes);
+app.use('/api/workouts', workoutRoutes);
+app.use('/api', adminRoutes);
+
+app.listen(PORT, () => {
+  console.log(`Fitness Brigade API running on http://localhost:${PORT}`);
+});

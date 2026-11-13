@@ -1,0 +1,207 @@
+import { Router } from 'express';
+import prisma from '../config/prisma.js';
+import { requireActiveMember, requireRole, verifyToken } from '../middleware/auth.js';
+
+const router = Router();
+
+// GET /api/coaching/schedules — returns { [trainerId]: scheduleJson }
+router.get('/schedules', verifyToken, async (_req, res) => {
+  try {
+    const rows = await prisma.trainerSchedule.findMany();
+    const schedules = {};
+    for (const r of rows) {
+      schedules[r.trainerId] = r.scheduleJson || {};
+    }
+    res.json({ schedules });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to load trainer schedules.' });
+  }
+});
+
+// PUT /api/coaching/schedules/:trainerId
+router.put('/schedules/:trainerId', verifyToken, requireRole('TRAINER', 'STAFF', 'ADMIN'), async (req, res) => {
+  try {
+    const { trainerId } = req.params;
+    if (req.user.role === 'TRAINER' && req.user.id !== trainerId) {
+      return res.status(403).json({ error: 'Trainers can only update their own schedule.' });
+    }
+    const { scheduleJson } = req.body;
+    const saved = await prisma.trainerSchedule.upsert({
+      where: { trainerId },
+      update: { scheduleJson: scheduleJson || {} },
+      create: { trainerId, scheduleJson: scheduleJson || {} },
+    });
+    res.json({ schedule: saved });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to save trainer schedule.' });
+  }
+});
+
+// GET /api/coaching/enrollments
+router.get('/enrollments', verifyToken, async (req, res) => {
+  try {
+    let where = {};
+    if (req.user.role === 'MEMBER') where = { memberId: req.user.id };
+    else if (req.user.role === 'TRAINER') where = { trainerId: req.user.id };
+
+    const enrollments = await prisma.coachingEnrollment.findMany({
+      where,
+      orderBy: { dateSubmitted: 'desc' },
+    });
+    const formatted = enrollments.map((e) => ({
+      ...e,
+      dateSubmitted: e.dateSubmitted.toISOString().split('T')[0],
+    }));
+    res.json({ enrollments: formatted });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to load enrollments.' });
+  }
+});
+
+// POST /api/coaching/enrollments — Member requests coaching
+router.post('/enrollments', verifyToken, requireRole('MEMBER'), requireActiveMember, async (req, res) => {
+  try {
+    const { trainerId, schedule, notes } = req.body;
+    const trainer = await prisma.user.findUnique({ where: { id: trainerId } });
+    if (!trainer || trainer.isDeleted || trainer.role !== 'TRAINER') {
+      return res.status(404).json({ error: 'Trainer not found.' });
+    }
+
+    const existing = await prisma.coachingEnrollment.findFirst({
+      where: {
+        memberId: req.user.id,
+        trainerId,
+        status: { in: ['PENDING', 'ACCEPTED'] },
+      },
+    });
+    if (existing) {
+      return res.status(409).json({ error: 'You already have an active or pending request with this coach.' });
+    }
+
+    const created = await prisma.coachingEnrollment.create({
+      data: {
+        memberId: req.user.id,
+        trainerId: trainer.id,
+        memberName: req.user.name,
+        trainerName: trainer.name,
+        specialty: trainer.specialty || 'Personal Training',
+        schedule: schedule || 'Flexible',
+        status: 'PENDING',
+        assignedBy: 'MEMBER_REQUEST',
+        notes: notes?.trim() || '',
+      },
+    });
+    res.status(201).json({
+      enrollment: { ...created, dateSubmitted: created.dateSubmitted.toISOString().split('T')[0] },
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to submit coaching request.' });
+  }
+});
+
+// PATCH /api/coaching/enrollments/:id/respond — Trainer accepts/declines
+router.patch('/enrollments/:id/respond', verifyToken, requireRole('TRAINER'), async (req, res) => {
+  try {
+    const { decision } = req.body; // 'ACCEPTED' | 'REJECTED'
+    if (decision !== 'ACCEPTED' && decision !== 'REJECTED') {
+      return res.status(400).json({ error: 'Invalid decision.' });
+    }
+    const enrollment = await prisma.coachingEnrollment.findUnique({ where: { id: req.params.id } });
+    if (!enrollment || enrollment.trainerId !== req.user.id) {
+      return res.status(404).json({ error: 'Enrollment request not found.' });
+    }
+
+    const updated = await prisma.coachingEnrollment.update({
+      where: { id: enrollment.id },
+      data: {
+        status: decision,
+        contactLink: decision === 'ACCEPTED' ? req.user.contactLink || 'https://t.me/fitnessbrigade' : null,
+      },
+    });
+    res.json({ enrollment: { ...updated, dateSubmitted: updated.dateSubmitted.toISOString().split('T')[0] } });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to update enrollment.' });
+  }
+});
+
+// PATCH /api/coaching/enrollments/:id/session — Trainer edits active client session/notes
+router.patch('/enrollments/:id/session', verifyToken, requireRole('TRAINER'), async (req, res) => {
+  try {
+    const { schedule, notes } = req.body;
+    const enrollment = await prisma.coachingEnrollment.findUnique({ where: { id: req.params.id } });
+    if (!enrollment || enrollment.trainerId !== req.user.id) {
+      return res.status(404).json({ error: 'Client enrollment not found.' });
+    }
+    const updated = await prisma.coachingEnrollment.update({
+      where: { id: enrollment.id },
+      data: {
+        ...(schedule !== undefined ? { schedule } : {}),
+        ...(notes !== undefined ? { notes } : {}),
+      },
+    });
+    res.json({ enrollment: { ...updated, dateSubmitted: updated.dateSubmitted.toISOString().split('T')[0] } });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to update client session.' });
+  }
+});
+
+// POST /api/coaching/assign — ADMIN ONLY: assign or reassign a trainer directly
+router.post('/assign', verifyToken, requireRole('ADMIN'), async (req, res) => {
+  try {
+    const { memberId, trainerId, notes } = req.body;
+    const member = await prisma.user.findUnique({ where: { id: memberId } });
+    const trainer = await prisma.user.findUnique({ where: { id: trainerId } });
+
+    if (!member || member.isDeleted || member.role !== 'MEMBER') {
+      return res.status(404).json({ error: 'Member not found.' });
+    }
+    if (member.status !== 'ACTIVE') {
+      return res.status(400).json({ error: 'Member must be ACTIVE before assigning a trainer.' });
+    }
+    if (!trainer || trainer.isDeleted || trainer.role !== 'TRAINER') {
+      return res.status(404).json({ error: 'Trainer not found.' });
+    }
+
+    const assignment = await prisma.$transaction(async (tx) => {
+      await tx.coachingEnrollment.deleteMany({
+        where: { memberId, status: { in: ['ACCEPTED', 'PENDING'] } },
+      });
+
+      return tx.coachingEnrollment.create({
+        data: {
+          memberId: member.id,
+          trainerId: trainer.id,
+          memberName: member.name,
+          trainerName: trainer.name,
+          specialty: trainer.specialty || 'Personal Training',
+          schedule: 'Assigned by Admin',
+          status: 'ACCEPTED',
+          assignedBy: 'ADMIN',
+          notes: notes?.trim() || 'Assigned by System Admin',
+          contactLink: trainer.contactLink || 'https://t.me/fitnessbrigade',
+        },
+      });
+    });
+
+    res.status(201).json({
+      enrollment: { ...assignment, dateSubmitted: assignment.dateSubmitted.toISOString().split('T')[0] },
+    });
+  } catch (err) {
+    console.error('Admin assign error:', err);
+    res.status(500).json({ error: 'Failed to assign trainer.' });
+  }
+});
+
+// DELETE /api/coaching/assign/:memberId — ADMIN ONLY: unassign active trainer
+router.delete('/assign/:memberId', verifyToken, requireRole('ADMIN'), async (req, res) => {
+  try {
+    await prisma.coachingEnrollment.deleteMany({
+      where: { memberId: req.params.memberId, status: 'ACCEPTED' },
+    });
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to unassign trainer.' });
+  }
+});
+
+export default router;

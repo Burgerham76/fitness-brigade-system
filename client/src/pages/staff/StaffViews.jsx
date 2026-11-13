@@ -326,7 +326,12 @@ export default function StaffViews({ activeTab, setActiveTab }) {
                               <Check className="w-3.5 h-3.5" />
                               <span>Approve</span>
                             </Button>
-                            <Button size="sm" variant="danger" onClick={() => verifyPayment(p.id, 'REJECTED')}>
+                            <Button
+                              size="sm"
+                              variant="danger"
+                              onClick={() => verifyPayment(p.id, 'REJECTED')}
+                              aria-label="Reject payment"
+                            >
                               <X className="w-3.5 h-3.5" />
                             </Button>
                           </>

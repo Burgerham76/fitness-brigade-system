@@ -36,10 +36,10 @@ export default function ProfileView() {
     });
   };
 
-  const handlePasswordSubmit = (e) => {
+  const handlePasswordSubmit = async (e) => {
     e.preventDefault();
     setPwError('');
-    const res = changePassword(pwForm);
+    const res = await changePassword(pwForm);
     if (!res.ok) {
       setPwError(res.error);
       return;

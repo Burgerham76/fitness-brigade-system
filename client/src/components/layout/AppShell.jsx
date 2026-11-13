@@ -213,10 +213,10 @@ export default function AppShell({ activeTab, setActiveTab, children }) {
             <button
               onClick={resetDemoData}
               className="inline-flex items-center gap-1 text-[11px] text-zinc-400 hover:text-white transition cursor-pointer"
-              title="Reset local demo data"
+              title="Sync latest data from database"
             >
               <RotateCcw className="w-3 h-3" />
-              <span>Reset Data</span>
+              <span>Sync Data</span>
             </button>
           </div>
         </div>

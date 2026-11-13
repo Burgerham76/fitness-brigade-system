@@ -31,21 +31,21 @@ export default function AuthPage() {
     plan: 'Monthly',
   });
 
-  const handleLogin = (e) => {
+  const handleLogin = async (e) => {
     e.preventDefault();
     setError('');
-    const res = login(email, password);
+    const res = await login(email, password);
     if (!res.ok) setError(res.error);
   };
 
-  const handleRegister = (e) => {
+  const handleRegister = async (e) => {
     e.preventDefault();
     setError('');
     if (!reg.name.trim() || !reg.email.trim() || !reg.password.trim()) {
       setError('Please complete all required fields.');
       return;
     }
-    const res = registerMember(reg);
+    const res = await registerMember(reg);
     if (!res.ok) setError(res.error);
   };
 

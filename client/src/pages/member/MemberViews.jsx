@@ -41,7 +41,7 @@ const SAMPLE_WORKOUTS = {
 };
 
 export default function MemberViews({ activeTab, setActiveTab }) {
-  const { state, currentUser, selfCheckin, submitPayment, requestEnrollment } = useStore();
+  const { state, currentUser, selfCheckin, submitPayment, requestEnrollment, generateWorkout } = useStore();
   const [passModal, setPassModal] = useState(null);
 
   // Payment form state
@@ -49,6 +49,7 @@ export default function MemberViews({ activeTab, setActiveTab }) {
   const [payMethod, setPayMethod] = useState('GCash');
   const [refNumber, setRefNumber] = useState('');
   const [receiptUrl, setReceiptUrl] = useState('');
+  const [receiptFile, setReceiptFile] = useState(null);
 
   // Coaching request modal
   const [selectedTrainer, setSelectedTrainer] = useState(null);
@@ -98,8 +99,8 @@ export default function MemberViews({ activeTab, setActiveTab }) {
 
   // 1. DASHBOARD & SELF CHECK-IN
   if (activeTab === 'dashboard') {
-    const handleCheckin = () => {
-      const rec = selfCheckin();
+    const handleCheckin = async () => {
+      const rec = await selfCheckin();
       if (rec) setPassModal(rec);
     };
 
@@ -286,18 +287,20 @@ export default function MemberViews({ activeTab, setActiveTab }) {
   if (activeTab === 'payments') {
     const selectedAmount = payPlan === 'Yearly' ? settings.yearlyFee : settings.monthlyFee;
 
-    const handlePaySubmit = (e) => {
+    const handlePaySubmit = async (e) => {
       e.preventDefault();
       if (!refNumber.trim()) return;
-      submitPayment({
+      await submitPayment({
         plan: payPlan,
         amount: selectedAmount,
         method: payMethod,
         referenceNumber: refNumber,
+        receiptFile,
         receiptUrl: receiptUrl.trim(),
       });
       setRefNumber('');
       setReceiptUrl('');
+      setReceiptFile(null);
     };
 
     return (
@@ -385,6 +388,7 @@ export default function MemberViews({ activeTab, setActiveTab }) {
                   onChange={(e) => {
                     const file = e.target.files?.[0];
                     if (!file) return;
+                    setReceiptFile(file);
                     const reader = new FileReader();
                     reader.onload = () => setReceiptUrl(String(reader.result || ''));
                     reader.readAsDataURL(file);
@@ -613,9 +617,11 @@ export default function MemberViews({ activeTab, setActiveTab }) {
   const h = Number(heightCm) / 100;
   const bmi = h > 0 ? (Number(weightKg) / (h * h)).toFixed(1) : '—';
 
-  const handleGenerate = (e) => {
+  const handleGenerate = async (e) => {
     e.preventDefault();
-    setGeneratedPlan(SAMPLE_WORKOUTS[goal] || SAMPLE_WORKOUTS['General Fitness']);
+    const plan = await generateWorkout({ heightCm, weightKg, goal, daysPerWeek });
+    if (plan) setGeneratedPlan(plan);
+    else setGeneratedPlan(SAMPLE_WORKOUTS[goal] || SAMPLE_WORKOUTS['General Fitness']);
   };
 
   return (
