@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   LayoutDashboard,
   CreditCard,
@@ -14,7 +14,6 @@ import {
   Menu,
   X,
   Lock,
-  RotateCcw,
   User,
   Bell,
   UserCog,
@@ -31,9 +30,15 @@ const DEMO_ACCOUNTS = [
 ];
 
 export default function AppShell({ activeTab, setActiveTab, children }) {
-  const { state, currentUser, logout, switchDemoUser, resetDemoData, markAllNotificationsRead } = useStore();
+  const { state, currentUser, logout, switchDemoUser, refreshData, markAllNotificationsRead } = useStore();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+
+  useEffect(() => {
+    if (currentUser?.id) {
+      refreshData(null, { syncUser: true, silent: true, minIntervalMs: 2000 });
+    }
+  }, [activeTab, currentUser?.id, refreshData]);
 
   const pendingPayments = state.payments.filter((p) => p.status === 'PENDING').length;
   const pendingEnrollments = state.enrollments.filter(
@@ -209,15 +214,6 @@ export default function AppShell({ activeTab, setActiveTab, children }) {
                 </div>
               </div>
             )}
-
-            <button
-              onClick={resetDemoData}
-              className="inline-flex items-center gap-1 text-[11px] text-zinc-400 hover:text-white transition cursor-pointer"
-              title="Sync latest data from database"
-            >
-              <RotateCcw className="w-3 h-3" />
-              <span>Sync Data</span>
-            </button>
           </div>
         </div>
       </div>

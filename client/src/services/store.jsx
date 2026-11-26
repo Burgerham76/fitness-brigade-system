@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { apiFetch, getToken, setToken } from './api';
 
 const StoreContext = createContext(null);
@@ -38,7 +38,18 @@ export function StoreProvider({ children }) {
     trainerSchedules: {},
     enrollments: [],
     notifications: [],
+    workouts: [],
   });
+
+  const currentUserRef = useRef(null);
+  const sessionIdRef = useRef(0);
+  const latestSyncIdRef = useRef(0);
+  const backgroundInFlightRef = useRef(false);
+  const lastSyncAtRef = useRef(0);
+
+  useEffect(() => {
+    currentUserRef.current = currentUser;
+  }, [currentUser]);
 
   const showToast = useCallback((message, type = 'success') => {
     const id = Date.now();
@@ -48,64 +59,108 @@ export function StoreProvider({ children }) {
     }, 3200);
   }, []);
 
-  const refreshData = useCallback(async (userOverride = null) => {
-    const user = userOverride || currentUser;
-    if (!user) return;
+  const refreshData = useCallback(
+    async (userOverride = null, { syncUser = false, silent = false, minIntervalMs = 0 } = {}) => {
+      const activeUser = userOverride || currentUserRef.current;
+      if (!activeUser || !getToken()) return;
 
-    const requests = [
-      apiFetch('/settings'),
-      apiFetch('/notifications'),
-      apiFetch('/coaching/schedules'),
-      apiFetch('/coaching/enrollments'),
-      apiFetch('/equipment'),
-      apiFetch('/attendance'),
-      apiFetch('/payments'),
-      apiFetch('/users/trainers'),
-    ];
+      if (silent) {
+        if (backgroundInFlightRef.current) return;
+        if (minIntervalMs > 0 && Date.now() - lastSyncAtRef.current < minIntervalMs) return;
+        backgroundInFlightRef.current = true;
+      }
 
-    const canSeeMembers = ['STAFF', 'ADMIN', 'OWNER'].includes(user.role);
-    const isAdmin = user.role === 'ADMIN';
-    const isMember = user.role === 'MEMBER';
+      const capturedSession = sessionIdRef.current;
+      const capturedSyncId = ++latestSyncIdRef.current;
 
-    if (canSeeMembers) requests.push(apiFetch('/users/members'));
-    if (isAdmin) requests.push(apiFetch('/users/personnel'));
-    if (isMember) requests.push(apiFetch('/workouts'));
+      try {
+        const requests = [
+          apiFetch('/settings'),
+          apiFetch('/notifications'),
+          apiFetch('/coaching/schedules'),
+          apiFetch('/coaching/enrollments'),
+          apiFetch('/equipment'),
+          apiFetch('/attendance'),
+          apiFetch('/payments'),
+          apiFetch('/users/trainers'),
+        ];
 
-    const results = await Promise.all(requests);
-    let idx = 8;
-    const [
-      settingsRes,
-      notifRes,
-      schedRes,
-      enrRes,
-      eqRes,
-      attRes,
-      payRes,
-      trainersRes,
-    ] = results;
-    const membersRes = canSeeMembers ? results[idx++] : null;
-    const personnelRes = isAdmin ? results[idx++] : null;
-    const workoutsRes = isMember ? results[idx++] : null;
+        const canSeeMembers = ['STAFF', 'ADMIN', 'OWNER'].includes(activeUser.role);
+        const isAdmin = activeUser.role === 'ADMIN';
+        const isMember = activeUser.role === 'MEMBER';
+        const shouldSyncUser = Boolean(syncUser && !userOverride);
 
-    // Merge unique users by id so every view's state.users.filter(...) works seamlessly
-    const userMap = new Map();
-    userMap.set(user.id, user);
-    (trainersRes?.trainers || []).forEach((u) => userMap.set(u.id, u));
-    (membersRes?.members || []).forEach((u) => userMap.set(u.id, u));
-    (personnelRes?.personnel || []).forEach((u) => userMap.set(u.id, u));
+        if (canSeeMembers) requests.push(apiFetch('/users/members'));
+        if (isAdmin) requests.push(apiFetch('/users/personnel'));
+        if (isMember) requests.push(apiFetch('/workouts'));
+        if (shouldSyncUser) requests.push(apiFetch('/auth/me'));
 
-    setState({
-      settings: settingsRes?.settings || DEFAULT_SETTINGS,
-      notifications: notifRes?.notifications || [],
-      trainerSchedules: schedRes?.schedules || {},
-      enrollments: enrRes?.enrollments || [],
-      equipment: eqRes?.equipment || [],
-      attendance: attRes?.attendance || [],
-      payments: payRes?.payments || [],
-      workouts: workoutsRes?.programs || [],
-      users: Array.from(userMap.values()),
-    });
-  }, [currentUser]);
+        const results = await Promise.all(requests);
+        if (sessionIdRef.current !== capturedSession || latestSyncIdRef.current !== capturedSyncId) {
+          return;
+        }
+
+        let idx = 8;
+        const [
+          settingsRes,
+          notifRes,
+          schedRes,
+          enrRes,
+          eqRes,
+          attRes,
+          payRes,
+          trainersRes,
+        ] = results;
+        const membersRes = canSeeMembers ? results[idx++] : null;
+        const personnelRes = isAdmin ? results[idx++] : null;
+        const workoutsRes = isMember ? results[idx++] : null;
+        const meRes = shouldSyncUser ? results[idx++] : null;
+
+        const effectiveUser = meRes?.user || activeUser;
+        if (meRes?.user) {
+          currentUserRef.current = meRes.user;
+          setCurrentUser((prev) =>
+            JSON.stringify(prev) === JSON.stringify(meRes.user) ? prev : meRes.user
+          );
+        }
+
+        // Merge unique users by id so every view's state.users.filter(...) works seamlessly
+        const userMap = new Map();
+        userMap.set(effectiveUser.id, effectiveUser);
+        (trainersRes?.trainers || []).forEach((u) => userMap.set(u.id, u));
+        (membersRes?.members || []).forEach((u) => userMap.set(u.id, u));
+        (personnelRes?.personnel || []).forEach((u) => userMap.set(u.id, u));
+
+        setState({
+          settings: settingsRes?.settings || DEFAULT_SETTINGS,
+          notifications: notifRes?.notifications || [],
+          trainerSchedules: schedRes?.schedules || {},
+          enrollments: enrRes?.enrollments || [],
+          equipment: eqRes?.equipment || [],
+          attendance: attRes?.attendance || [],
+          payments: payRes?.payments || [],
+          workouts: workoutsRes?.programs || [],
+          users: Array.from(userMap.values()),
+        });
+        lastSyncAtRef.current = Date.now();
+      } catch (err) {
+        if (silent) {
+          if ((err?.status === 401 || err?.status === 403) && sessionIdRef.current === capturedSession) {
+            setToken(null);
+            currentUserRef.current = null;
+            setCurrentUser(null);
+          }
+          return;
+        }
+        throw err;
+      } finally {
+        if (silent) {
+          backgroundInFlightRef.current = false;
+        }
+      }
+    },
+    []
+  );
 
   // Boot: load public settings + restore JWT session if present
   useEffect(() => {
@@ -117,17 +172,51 @@ export function StoreProvider({ children }) {
         }
         if (getToken()) {
           const me = await apiFetch('/auth/me');
+          currentUserRef.current = me.user;
           setCurrentUser(me.user);
           await refreshData(me.user);
         }
       } catch {
         setToken(null);
+        currentUserRef.current = null;
         setCurrentUser(null);
       } finally {
         setBooting(false);
       }
     })();
-  }, []);
+  }, [refreshData]);
+
+  // Automatic live-sync: poll every 12s while visible and refresh on tab focus/visibility
+  useEffect(() => {
+    if (!currentUser?.id) return;
+
+    const POLL_INTERVAL_MS = 12000;
+    const syncNow = (minIntervalMs = 0) => {
+      if (document.visibilityState === 'visible') {
+        refreshData(null, { syncUser: true, silent: true, minIntervalMs });
+      }
+    };
+
+    const intervalId = setInterval(() => {
+      syncNow(0);
+    }, POLL_INTERVAL_MS);
+
+    const handleFocus = () => syncNow(2000);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        syncNow(2000);
+      }
+    };
+
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      clearInterval(intervalId);
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [currentUser?.id, refreshData]);
 
   // --- AUTH ---
   const login = async (email, password) => {
@@ -136,7 +225,9 @@ export function StoreProvider({ children }) {
         method: 'POST',
         body: { email, password },
       });
+      sessionIdRef.current += 1;
       setToken(data.token);
+      currentUserRef.current = data.user;
       setCurrentUser(data.user);
       await refreshData(data.user);
       showToast(`Signed in as ${data.user.name}`);
@@ -157,7 +248,9 @@ export function StoreProvider({ children }) {
         method: 'POST',
         body: payload,
       });
+      sessionIdRef.current += 1;
       setToken(data.token);
+      currentUserRef.current = data.user;
       setCurrentUser(data.user);
       await refreshData(data.user);
       showToast('Account created! Submit payment to activate your pass.');
@@ -168,7 +261,9 @@ export function StoreProvider({ children }) {
   };
 
   const logout = () => {
+    sessionIdRef.current += 1;
     setToken(null);
+    currentUserRef.current = null;
     setCurrentUser(null);
   };
 
@@ -190,6 +285,7 @@ export function StoreProvider({ children }) {
         method: 'PATCH',
         body: updates,
       });
+      currentUserRef.current = data.user;
       setCurrentUser(data.user);
       await refreshData(data.user);
       showToast('Profile settings updated.');
@@ -498,11 +594,6 @@ export function StoreProvider({ children }) {
     }
   };
 
-  const resetDemoData = async () => {
-    await refreshData();
-    showToast('Synced latest data from Supabase.');
-  };
-
   if (booting) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#F6F6F7] text-sm font-medium text-zinc-500">
@@ -528,7 +619,7 @@ export function StoreProvider({ children }) {
         createMember,
         updateMember,
         deleteMember,
-        resetDemoData,
+        refreshData,
         selfCheckin,
         submitPayment,
         requestEnrollment,
