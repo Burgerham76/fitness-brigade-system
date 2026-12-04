@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { Pencil, Plus, Search, Trash2, UserPlus } from 'lucide-react';
+import { Pencil, Plus, RotateCcw, Search, Trash2, UserPlus } from 'lucide-react';
 import { useStore } from '../../services/store';
 import {
   Button,
   Card,
+  ConfirmModal,
   InputField,
   Modal,
   PageHeader,
@@ -14,28 +15,42 @@ import {
 import StaffViews from '../staff/StaffViews';
 import OwnerViews from '../owner/OwnerViews';
 import TrainerSchedulesMatrix from '../shared/TrainerSchedulesMatrix';
+import {
+  firstError,
+  validateEmail,
+  validateNonEmptyText,
+  validateNumberRange,
+  validateOptionalUrl,
+  validatePersonName,
+  validatePhone,
+} from '../../utils/validators';
 
 export default function AdminViews({ activeTab, setActiveTab }) {
   const {
     state,
+    currentUser,
     assignTrainerToMember,
     unassignTrainer,
     createMember,
     updateMember,
     deleteMember,
+    restoreMember,
     createPersonnel,
     updatePersonnel,
     deletePersonnel,
+    restorePersonnel,
     toggleUserStatus,
     addEquipment,
     updateEquipment,
     deleteEquipment,
+    restoreEquipment,
     updateSettings,
   } = useStore();
 
   // Member CRUD modal
   const [memberModalOpen, setMemberModalOpen] = useState(false);
   const [editingMember, setEditingMember] = useState(null);
+  const [memberError, setMemberError] = useState('');
   const [memberForm, setMemberForm] = useState({
     name: '',
     email: '',
@@ -55,6 +70,7 @@ export default function AdminViews({ activeTab, setActiveTab }) {
   // Personnel modal
   const [persOpen, setPersOpen] = useState(false);
   const [editingPers, setEditingPers] = useState(null);
+  const [persError, setPersError] = useState('');
   const [persForm, setPersForm] = useState({
     name: '',
     email: '',
@@ -68,6 +84,7 @@ export default function AdminViews({ activeTab, setActiveTab }) {
   const [eqCategory, setEqCategory] = useState('All');
   const [eqOpen, setEqOpen] = useState(false);
   const [editingEq, setEditingEq] = useState(null);
+  const [eqError, setEqError] = useState('');
   const [eqForm, setEqForm] = useState({
     name: '',
     category: 'Cardio',
@@ -75,22 +92,59 @@ export default function AdminViews({ activeTab, setActiveTab }) {
     status: 'Operational',
     notes: '',
   });
-
-  // Settings form
-  const [settingsForm, setSettingsForm] = useState(state.settings);
+  const [savingMember, setSavingMember] = useState(false);
+  const [savingPers, setSavingPers] = useState(false);
+  const [savingEq, setSavingEq] = useState(false);
+  const [showArchivedMembers, setShowArchivedMembers] = useState(false);
+  const [showArchivedPersonnel, setShowArchivedPersonnel] = useState(false);
+  const [showArchivedEquipment, setShowArchivedEquipment] = useState(false);
+  const [confirmAction, setConfirmAction] = useState(null);
+  const [confirming, setConfirming] = useState(false);
 
   const members = state.users.filter((u) => !u.isDeleted && u.role === 'MEMBER');
+  const archivedMembers = state.users.filter((u) => u.isDeleted && u.role === 'MEMBER');
   const trainers = state.users.filter((u) => !u.isDeleted && u.role === 'TRAINER' && u.status === 'ACTIVE');
   const personnel = state.users.filter((u) => !u.isDeleted && u.role !== 'MEMBER');
-  const eqAlerts = state.equipment.filter((e) => e.status !== 'Operational');
+  const archivedPersonnel = state.users.filter((u) => u.isDeleted && u.role !== 'MEMBER');
+  const activeEquipment = state.equipment.filter((e) => !e.isDeleted);
+  const archivedEquipment = state.equipment.filter((e) => e.isDeleted);
+  const eqAlerts = activeEquipment.filter((e) => e.status !== 'Operational');
+
+  const runConfirmAction = async () => {
+    if (!confirmAction) return;
+    setConfirming(true);
+    try {
+      if (confirmAction.type === 'archiveMember') await deleteMember(confirmAction.id);
+      else if (confirmAction.type === 'unassignTrainer') await unassignTrainer(confirmAction.id);
+      else if (confirmAction.type === 'togglePersonnel') await toggleUserStatus(confirmAction.id);
+      else if (confirmAction.type === 'archivePersonnel') await deletePersonnel(confirmAction.id);
+      else if (confirmAction.type === 'archiveEquipment') await deleteEquipment(confirmAction.id);
+      setConfirmAction(null);
+    } finally {
+      setConfirming(false);
+    }
+  };
+
+  const confirmModalEl = (
+    <ConfirmModal
+      open={!!confirmAction}
+      onClose={() => setConfirmAction(null)}
+      onConfirm={runConfirmAction}
+      loading={confirming}
+      variant={confirmAction?.variant || 'danger'}
+      title={confirmAction?.title}
+      message={confirmAction?.message}
+      confirmLabel={confirmAction?.confirmLabel}
+    />
+  );
 
   // Helper: get current active coach for a member
   const getMemberCoach = (memberId) =>
-    state.enrollments.find((e) => e.memberId === memberId && e.status === 'ACCEPTED');
+    state.enrollments.find((e) => !e.isDeleted && e.memberId === memberId && e.status === 'ACCEPTED');
 
   // Helper: count active clients per trainer
   const getTrainerClientCount = (trainerId) =>
-    state.enrollments.filter((e) => e.trainerId === trainerId && e.status === 'ACCEPTED').length;
+    state.enrollments.filter((e) => !e.isDeleted && e.trainerId === trainerId && e.status === 'ACCEPTED').length;
 
   // Operational & Analytics delegations (matching original Admin super-access)
   if (activeTab === 'attendance' || activeTab === 'payments') {
@@ -193,7 +247,8 @@ export default function AdminViews({ activeTab, setActiveTab }) {
 
   // 2. MEMBERS & ADMIN ASSIGN TRAINER (PANELIST REVISION)
   if (activeTab === 'members') {
-    const filtered = members.filter(
+    const memberSource = showArchivedMembers ? archivedMembers : members;
+    const filtered = memberSource.filter(
       (m) =>
         m.name.toLowerCase().includes(memberQuery.toLowerCase()) ||
         m.email.toLowerCase().includes(memberQuery.toLowerCase())
@@ -215,6 +270,7 @@ export default function AdminViews({ activeTab, setActiveTab }) {
 
     const openCreateMember = () => {
       setEditingMember(null);
+      setMemberError('');
       setMemberForm({
         name: '',
         email: '',
@@ -229,6 +285,7 @@ export default function AdminViews({ activeTab, setActiveTab }) {
 
     const openEditMember = (m) => {
       setEditingMember(m);
+      setMemberError('');
       setMemberForm({
         name: m.name || '',
         email: m.email || '',
@@ -241,14 +298,27 @@ export default function AdminViews({ activeTab, setActiveTab }) {
       setMemberModalOpen(true);
     };
 
-    const handleMemberSave = (e) => {
+    const handleMemberSave = async (e) => {
       e.preventDefault();
-      if (editingMember) {
-        updateMember(editingMember.id, memberForm);
-        setMemberModalOpen(false);
-      } else {
-        const res = createMember(memberForm);
-        if (res.ok) setMemberModalOpen(false);
+      setMemberError('');
+      const err = firstError(
+        validatePersonName(memberForm.name, 'Full name'),
+        validatePhone(memberForm.phone, 'Phone number', { required: false }),
+        !editingMember ? validateEmail(memberForm.email) : null
+      );
+      if (err) {
+        setMemberError(err);
+        return;
+      }
+      setSavingMember(true);
+      try {
+        const res = editingMember
+          ? await updateMember(editingMember.id, memberForm)
+          : await createMember(memberForm);
+        if (res?.ok) setMemberModalOpen(false);
+        else setMemberError(res?.error || 'Failed to save member.');
+      } finally {
+        setSavingMember(false);
       }
     };
 
@@ -277,6 +347,26 @@ export default function AdminViews({ activeTab, setActiveTab }) {
                 className="w-full h-10 pl-9 pr-3 text-sm bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-[#0A0A0A]"
               />
             </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setShowArchivedMembers(false)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  !showArchivedMembers ? 'bg-[#0A0A0A] text-white' : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'
+                }`}
+              >
+                Active ({members.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowArchivedMembers(true)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  showArchivedMembers ? 'bg-[#0A0A0A] text-white' : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'
+                }`}
+              >
+                Archived ({archivedMembers.length})
+              </button>
+            </div>
           </div>
 
           <div className="overflow-x-auto">
@@ -285,77 +375,114 @@ export default function AdminViews({ activeTab, setActiveTab }) {
                 <tr>
                   <th className="px-6 py-3">Member</th>
                   <th className="px-6 py-3">Plan & Status</th>
+                  <th className="px-6 py-3">Expiry</th>
                   <th className="px-6 py-3">Assigned Trainer</th>
                   <th className="px-6 py-3 text-right">Admin Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100">
-                {filtered.map((m) => {
-                  const coach = getMemberCoach(m.id);
-                  return (
-                    <tr key={m.id}>
-                      <td className="px-6 py-3.5">
-                        <p className="font-semibold text-[#0A0A0A]">{m.name}</p>
-                        <p className="text-xs text-zinc-500">{m.email}</p>
-                      </td>
-                      <td className="px-6 py-3.5">
-                        <div className="flex items-center gap-2">
-                          <span className="font-medium text-zinc-700">{m.plan || 'Monthly'}</span>
-                          <StatusBadge status={m.status} />
-                        </div>
-                      </td>
-                      <td className="px-6 py-3.5">
-                        {coach ? (
-                          <div>
-                            <p className="font-semibold text-[#0A0A0A]">{coach.trainerName}</p>
-                            <p className="text-xs text-zinc-500">
-                              {coach.assignedBy === 'ADMIN' ? 'Admin Assigned' : 'Member Requested'}
-                            </p>
+                {filtered.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-6 py-8 text-center text-zinc-500">
+                      {showArchivedMembers ? 'No archived members.' : 'No matching members found.'}
+                    </td>
+                  </tr>
+                ) : (
+                  filtered.map((m) => {
+                    const coach = getMemberCoach(m.id);
+                    return (
+                      <tr key={m.id}>
+                        <td className="px-6 py-3.5">
+                          <p className="font-semibold text-[#0A0A0A]">{m.name}</p>
+                          <p className="text-xs text-zinc-500">{m.email}</p>
+                        </td>
+                        <td className="px-6 py-3.5">
+                          <div className="flex items-center gap-2">
+                            <span className="font-medium text-zinc-700">{m.plan || 'Monthly'}</span>
+                            <StatusBadge status={m.isDeleted ? 'ARCHIVED' : m.status} />
                           </div>
-                        ) : (
-                          <span className="text-xs text-zinc-400">Unassigned</span>
-                        )}
-                      </td>
-                      <td className="px-6 py-3.5 text-right">
-                        <div className="inline-flex items-center gap-2">
-                          <Button
-                            size="sm"
-                            variant={coach ? 'secondary' : 'primary'}
-                            disabled={m.status !== 'ACTIVE'}
-                            onClick={() => openAssignModal(m)}
-                            title={m.status !== 'ACTIVE' ? 'Member must be ACTIVE first' : ''}
-                          >
-                            {coach ? 'Reassign Trainer' : 'Assign Trainer'}
-                          </Button>
-                          {coach && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => unassignTrainer(m.id)}
-                              title="Remove trainer assignment"
-                            >
-                              Unassign
-                            </Button>
+                        </td>
+                        <td className="px-6 py-3.5 font-mono-num text-xs text-zinc-600">
+                          {m.membershipEnd || '—'}
+                        </td>
+                        <td className="px-6 py-3.5">
+                          {coach ? (
+                            <div>
+                              <p className="font-semibold text-[#0A0A0A]">{coach.trainerName}</p>
+                              <p className="text-xs text-zinc-500">
+                                {coach.assignedBy === 'ADMIN' ? 'Admin Assigned' : 'Member Requested'}
+                              </p>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-zinc-400">Unassigned</span>
                           )}
-                          <button
-                            onClick={() => openEditMember(m)}
-                            className="p-1.5 rounded-lg text-zinc-500 hover:text-[#0A0A0A] hover:bg-zinc-100 transition cursor-pointer"
-                            aria-label="Edit member"
-                          >
-                            <Pencil className="w-4 h-4" />
-                          </button>
-                          <button
-                            onClick={() => deleteMember(m.id)}
-                            className="p-1.5 rounded-lg text-zinc-400 hover:text-[#CC0000] hover:bg-red-50 transition cursor-pointer"
-                            aria-label="Delete member"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
+                        </td>
+                        <td className="px-6 py-3.5 text-right">
+                          {showArchivedMembers ? (
+                            <Button size="sm" variant="secondary" onClick={() => restoreMember(m.id)}>
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              <span>Restore</span>
+                            </Button>
+                          ) : (
+                            <div className="inline-flex items-center gap-2">
+                              <Button
+                                size="sm"
+                                variant={coach ? 'secondary' : 'primary'}
+                                disabled={m.status !== 'ACTIVE'}
+                                onClick={() => openAssignModal(m)}
+                                title={m.status !== 'ACTIVE' ? 'Member must be ACTIVE first' : ''}
+                              >
+                                {coach ? 'Reassign Trainer' : 'Assign Trainer'}
+                              </Button>
+                              {coach && (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() =>
+                                    setConfirmAction({
+                                      type: 'unassignTrainer',
+                                      id: m.id,
+                                      variant: 'danger',
+                                      title: 'Unassign Trainer',
+                                      message: `Remove ${coach.trainerName} from ${m.name}? The assignment will be archived.`,
+                                      confirmLabel: 'Unassign',
+                                    })
+                                  }
+                                  title="Remove trainer assignment"
+                                >
+                                  Unassign
+                                </Button>
+                              )}
+                              <button
+                                onClick={() => openEditMember(m)}
+                                className="p-1.5 rounded-lg text-zinc-500 hover:text-[#0A0A0A] hover:bg-zinc-100 transition cursor-pointer"
+                                aria-label="Edit member"
+                              >
+                                <Pencil className="w-4 h-4" />
+                              </button>
+                              <button
+                                onClick={() =>
+                                  setConfirmAction({
+                                    type: 'archiveMember',
+                                    id: m.id,
+                                    variant: 'danger',
+                                    title: 'Archive Member',
+                                    message: `Archive ${m.name} (${m.email})? They will be hidden from the active roster while keeping payment and attendance history intact.`,
+                                    confirmLabel: 'Archive Member',
+                                  })
+                                }
+                                className="p-1.5 rounded-lg text-zinc-400 hover:text-[#CC0000] hover:bg-red-50 transition cursor-pointer"
+                                aria-label="Archive member"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
               </tbody>
             </table>
           </div>
@@ -367,6 +494,11 @@ export default function AdminViews({ activeTab, setActiveTab }) {
           title={editingMember ? `Edit Member — ${editingMember.name}` : 'Create Member Account'}
         >
           <form onSubmit={handleMemberSave} className="space-y-3.5">
+            {memberError && (
+              <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-[#CC0000]">
+                {memberError}
+              </div>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <InputField
                 label="Full Name"
@@ -401,10 +533,12 @@ export default function AdminViews({ activeTab, setActiveTab }) {
               <option value="Yearly">Yearly</option>
             </SelectField>
             <div className="flex justify-end gap-2 pt-2">
-              <Button variant="secondary" onClick={() => setMemberModalOpen(false)}>
+              <Button variant="secondary" onClick={() => setMemberModalOpen(false)} disabled={savingMember}>
                 Cancel
               </Button>
-              <Button type="submit">{editingMember ? 'Save Changes' : 'Create Account'}</Button>
+              <Button type="submit" disabled={savingMember}>
+                {savingMember ? 'Saving...' : editingMember ? 'Save Changes' : 'Create Account'}
+              </Button>
             </div>
           </form>
         </Modal>
@@ -443,6 +577,7 @@ export default function AdminViews({ activeTab, setActiveTab }) {
             </div>
           </form>
         </Modal>
+        {confirmModalEl}
       </div>
     );
   }
@@ -451,12 +586,14 @@ export default function AdminViews({ activeTab, setActiveTab }) {
   if (activeTab === 'personnel') {
     const openCreatePers = () => {
       setEditingPers(null);
+      setPersError('');
       setPersForm({ name: '', email: '', role: 'STAFF', phone: '', specialty: '', contactLink: '' });
       setPersOpen(true);
     };
 
     const openEditPers = (u) => {
       setEditingPers(u);
+      setPersError('');
       setPersForm({
         name: u.name || '',
         email: u.email || '',
@@ -468,25 +605,46 @@ export default function AdminViews({ activeTab, setActiveTab }) {
       setPersOpen(true);
     };
 
-    const handleSavePers = (e) => {
+    const handleSavePers = async (e) => {
       e.preventDefault();
-      if (editingPers) {
-        updatePersonnel(editingPers.id, persForm);
-        setPersOpen(false);
-      } else {
-        const res = createPersonnel(persForm);
-        if (res.ok) {
-          setPersOpen(false);
-          setPersForm({ name: '', email: '', role: 'STAFF', phone: '', specialty: '', contactLink: '' });
+      setPersError('');
+      const err = firstError(
+        validatePersonName(persForm.name, 'Full name'),
+        !editingPers ? validateEmail(persForm.email) : null,
+        validatePhone(persForm.phone, 'Phone number', { required: false }),
+        persForm.role === 'TRAINER' ? validateOptionalUrl(persForm.contactLink, 'Contact link') : null
+      );
+      if (err) {
+        setPersError(err);
+        return;
+      }
+      setSavingPers(true);
+      try {
+        if (editingPers) {
+          const res = await updatePersonnel(editingPers.id, persForm);
+          if (res?.ok) setPersOpen(false);
+          else setPersError(res?.error || 'Failed to update personnel account.');
+        } else {
+          const res = await createPersonnel(persForm);
+          if (res?.ok) {
+            setPersOpen(false);
+            setPersForm({ name: '', email: '', role: 'STAFF', phone: '', specialty: '', contactLink: '' });
+          } else {
+            setPersError(res?.error || 'Failed to create personnel account.');
+          }
         }
+      } finally {
+        setSavingPers(false);
       }
     };
+
+    const personnelSource = showArchivedPersonnel ? archivedPersonnel : personnel;
 
     return (
       <div className="space-y-6">
         <PageHeader
           title="Personnel Accounts"
-          subtitle="Create, edit, activate, or remove Staff, Trainer, Owner, and Admin accounts."
+          subtitle="Create, edit, activate, or archive Staff, Trainer, Owner, and Admin accounts."
           action={
             <Button onClick={openCreatePers}>
               <Plus className="w-4 h-4" />
@@ -494,6 +652,27 @@ export default function AdminViews({ activeTab, setActiveTab }) {
             </Button>
           }
         />
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setShowArchivedPersonnel(false)}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+              !showArchivedPersonnel ? 'bg-[#0A0A0A] text-white' : 'bg-white border border-zinc-200 text-zinc-600 hover:bg-zinc-50'
+            }`}
+          >
+            Active ({personnel.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowArchivedPersonnel(true)}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+              showArchivedPersonnel ? 'bg-[#0A0A0A] text-white' : 'bg-white border border-zinc-200 text-zinc-600 hover:bg-zinc-50'
+            }`}
+          >
+            Archived ({archivedPersonnel.length})
+          </button>
+        </div>
 
         <Card className="overflow-hidden">
           <div className="overflow-x-auto">
@@ -508,43 +687,94 @@ export default function AdminViews({ activeTab, setActiveTab }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100">
-                {personnel.map((u) => (
-                  <tr key={u.id}>
-                    <td className="px-6 py-3.5">
-                      <p className="font-semibold text-[#0A0A0A]">{u.name}</p>
-                      <p className="text-xs text-zinc-500">{u.email}</p>
-                    </td>
-                    <td className="px-6 py-3.5 font-semibold text-xs text-zinc-700">{u.role}</td>
-                    <td className="px-6 py-3.5 text-xs text-zinc-600">
-                      <span className="font-mono-num">{u.phone || '—'}</span>
-                      {u.specialty && <span className="block text-zinc-400">{u.specialty}</span>}
-                    </td>
-                    <td className="px-6 py-3.5">
-                      <StatusBadge status={u.status} />
-                    </td>
-                    <td className="px-6 py-3.5 text-right">
-                      <div className="inline-flex items-center gap-1.5">
-                        <Button size="sm" variant="secondary" onClick={() => toggleUserStatus(u.id)}>
-                          {u.status === 'ACTIVE' ? 'Deactivate' : 'Activate'}
-                        </Button>
-                        <button
-                          onClick={() => openEditPers(u)}
-                          className="p-1.5 rounded-lg text-zinc-500 hover:text-[#0A0A0A] hover:bg-zinc-100 transition cursor-pointer"
-                          aria-label="Edit personnel"
-                        >
-                          <Pencil className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={() => deletePersonnel(u.id)}
-                          className="p-1.5 rounded-lg text-zinc-400 hover:text-[#CC0000] hover:bg-red-50 transition cursor-pointer"
-                          aria-label="Delete personnel"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
+                {personnelSource.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-6 py-8 text-center text-zinc-500">
+                      {showArchivedPersonnel ? 'No archived personnel accounts.' : 'No personnel accounts found.'}
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  personnelSource.map((u) => {
+                    const isSelf = u.id === currentUser?.id;
+                    return (
+                      <tr key={u.id}>
+                        <td className="px-6 py-3.5">
+                          <p className="font-semibold text-[#0A0A0A]">{u.name}</p>
+                          <p className="text-xs text-zinc-500">{u.email}</p>
+                        </td>
+                        <td className="px-6 py-3.5 font-semibold text-xs text-zinc-700">{u.role}</td>
+                        <td className="px-6 py-3.5 text-xs text-zinc-600">
+                          <span className="font-mono-num">{u.phone || '—'}</span>
+                          {u.specialty && <span className="block text-zinc-400">{u.specialty}</span>}
+                        </td>
+                        <td className="px-6 py-3.5">
+                          <StatusBadge status={u.isDeleted ? 'ARCHIVED' : u.status} />
+                        </td>
+                        <td className="px-6 py-3.5 text-right">
+                          {showArchivedPersonnel ? (
+                            <Button size="sm" variant="secondary" onClick={() => restorePersonnel(u.id)}>
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              <span>Restore</span>
+                            </Button>
+                          ) : (
+                            <div className="inline-flex items-center gap-1.5">
+                              {isSelf ? (
+                                <span className="px-2 py-1 text-[11px] font-semibold rounded bg-zinc-100 text-zinc-500">
+                                  Current Session
+                                </span>
+                              ) : (
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={() =>
+                                    setConfirmAction({
+                                      type: 'togglePersonnel',
+                                      id: u.id,
+                                      variant: u.status === 'ACTIVE' ? 'danger' : 'primary',
+                                      title: u.status === 'ACTIVE' ? 'Deactivate Account' : 'Activate Account',
+                                      message:
+                                        u.status === 'ACTIVE'
+                                          ? `Deactivate ${u.name} (${u.role})? They will be blocked from signing in until reactivated.`
+                                          : `Reactivate ${u.name} (${u.role}) so they can sign in again?`,
+                                      confirmLabel: u.status === 'ACTIVE' ? 'Deactivate' : 'Activate',
+                                    })
+                                  }
+                                >
+                                  {u.status === 'ACTIVE' ? 'Deactivate' : 'Activate'}
+                                </Button>
+                              )}
+                              <button
+                                onClick={() => openEditPers(u)}
+                                className="p-1.5 rounded-lg text-zinc-500 hover:text-[#0A0A0A] hover:bg-zinc-100 transition cursor-pointer"
+                                aria-label="Edit personnel"
+                              >
+                                <Pencil className="w-4 h-4" />
+                              </button>
+                              {!isSelf && (
+                                <button
+                                  onClick={() =>
+                                    setConfirmAction({
+                                      type: 'archivePersonnel',
+                                      id: u.id,
+                                      variant: 'danger',
+                                      title: 'Archive Personnel Account',
+                                      message: `Archive ${u.name} (${u.role})? They will lose access immediately while preserving audit history.`,
+                                      confirmLabel: 'Archive Account',
+                                    })
+                                  }
+                                  className="p-1.5 rounded-lg text-zinc-400 hover:text-[#CC0000] hover:bg-red-50 transition cursor-pointer"
+                                  aria-label="Archive personnel"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
               </tbody>
             </table>
           </div>
@@ -556,6 +786,11 @@ export default function AdminViews({ activeTab, setActiveTab }) {
           title={editingPers ? `Edit Personnel — ${editingPers.name}` : 'Create Personnel Account'}
         >
           <form onSubmit={handleSavePers} className="space-y-4">
+            {persError && (
+              <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-[#CC0000]">
+                {persError}
+              </div>
+            )}
             <InputField
               label="Full Name"
               id="p-name"
@@ -609,13 +844,16 @@ export default function AdminViews({ activeTab, setActiveTab }) {
               </div>
             )}
             <div className="flex justify-end gap-2">
-              <Button variant="secondary" onClick={() => setPersOpen(false)}>
+              <Button variant="secondary" onClick={() => setPersOpen(false)} disabled={savingPers}>
                 Cancel
               </Button>
-              <Button type="submit">{editingPers ? 'Save Changes' : 'Create Account'}</Button>
+              <Button type="submit" disabled={savingPers}>
+                {savingPers ? 'Saving...' : editingPers ? 'Save Changes' : 'Create Account'}
+              </Button>
             </div>
           </form>
         </Modal>
+        {confirmModalEl}
       </div>
     );
   }
@@ -623,16 +861,19 @@ export default function AdminViews({ activeTab, setActiveTab }) {
   // 4. GYM EQUIPMENT CRUD
   if (activeTab === 'equipment') {
     const categories = ['All', 'Cardio', 'Strength', 'Free Weights', 'Functional'];
-    const filteredEq = state.equipment.filter((e) => eqCategory === 'All' || e.category === eqCategory);
+    const eqSource = showArchivedEquipment ? archivedEquipment : activeEquipment;
+    const filteredEq = eqSource.filter((e) => eqCategory === 'All' || e.category === eqCategory);
 
     const openAddEq = () => {
       setEditingEq(null);
+      setEqError('');
       setEqForm({ name: '', category: 'Cardio', quantity: 1, status: 'Operational', notes: '' });
       setEqOpen(true);
     };
 
     const openEditEq = (eq) => {
       setEditingEq(eq);
+      setEqError('');
       setEqForm({
         name: eq.name || '',
         category: eq.category || 'Cardio',
@@ -643,14 +884,27 @@ export default function AdminViews({ activeTab, setActiveTab }) {
       setEqOpen(true);
     };
 
-    const handleSaveEq = (e) => {
+    const handleSaveEq = async (e) => {
       e.preventDefault();
-      if (editingEq) {
-        updateEquipment(editingEq.id, { ...eqForm, quantity: Number(eqForm.quantity) || 1 });
-      } else {
-        addEquipment(eqForm);
+      setEqError('');
+      const err = firstError(
+        validateNonEmptyText(eqForm.name, 'Equipment name', { min: 2, max: 100 }),
+        validateNumberRange(eqForm.quantity, 'Quantity', { min: 1, max: 500, integer: true })
+      );
+      if (err) {
+        setEqError(err);
+        return;
       }
-      setEqOpen(false);
+      setSavingEq(true);
+      try {
+        const res = editingEq
+          ? await updateEquipment(editingEq.id, { ...eqForm, quantity: Number(eqForm.quantity) })
+          : await addEquipment({ ...eqForm, quantity: Number(eqForm.quantity) });
+        if (res?.ok) setEqOpen(false);
+        else setEqError(res?.error || 'Failed to save equipment.');
+      } finally {
+        setSavingEq(false);
+      }
     };
 
     return (
@@ -666,18 +920,40 @@ export default function AdminViews({ activeTab, setActiveTab }) {
           }
         />
 
-        <div className="flex flex-wrap gap-1.5">
-          {categories.map((c) => (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap gap-1.5">
+            {categories.map((c) => (
+              <button
+                key={c}
+                onClick={() => setEqCategory(c)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  eqCategory === c ? 'bg-[#0A0A0A] text-white' : 'bg-white border border-zinc-200 text-zinc-600 hover:bg-zinc-50'
+                }`}
+              >
+                {c}
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center gap-1.5">
             <button
-              key={c}
-              onClick={() => setEqCategory(c)}
+              type="button"
+              onClick={() => setShowArchivedEquipment(false)}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                eqCategory === c ? 'bg-[#0A0A0A] text-white' : 'bg-white border border-zinc-200 text-zinc-600 hover:bg-zinc-50'
+                !showArchivedEquipment ? 'bg-[#0A0A0A] text-white' : 'bg-white border border-zinc-200 text-zinc-600 hover:bg-zinc-50'
               }`}
             >
-              {c}
+              Active ({activeEquipment.length})
             </button>
-          ))}
+            <button
+              type="button"
+              onClick={() => setShowArchivedEquipment(true)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                showArchivedEquipment ? 'bg-[#0A0A0A] text-white' : 'bg-white border border-zinc-200 text-zinc-600 hover:bg-zinc-50'
+              }`}
+            >
+              Archived ({archivedEquipment.length})
+            </button>
+          </div>
         </div>
 
         <Card className="overflow-hidden">
@@ -689,49 +965,77 @@ export default function AdminViews({ activeTab, setActiveTab }) {
                   <th className="px-6 py-3">Category</th>
                   <th className="px-6 py-3">Qty</th>
                   <th className="px-6 py-3">Condition</th>
-                  <th className="px-6 py-3 text-right">Remove</th>
+                  <th className="px-6 py-3 text-right">{showArchivedEquipment ? 'Restore' : 'Action'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100">
-                {filteredEq.map((eq) => (
-                  <tr key={eq.id}>
-                    <td className="px-6 py-3.5">
-                      <p className="font-semibold text-[#0A0A0A]">{eq.name}</p>
-                      <p className="text-xs text-zinc-500">{eq.notes || eq.id}</p>
-                    </td>
-                    <td className="px-6 py-3.5 text-zinc-600">{eq.category}</td>
-                    <td className="px-6 py-3.5 font-mono-num font-semibold">{eq.quantity}</td>
-                    <td className="px-6 py-3.5">
-                      <select
-                        value={eq.status}
-                        onChange={(e) => updateEquipment(eq.id, { status: e.target.value })}
-                        className="h-8 px-2 text-xs font-semibold bg-white border border-zinc-200 rounded-md focus:outline-none focus:border-[#0A0A0A]"
-                      >
-                        <option value="Operational">Operational</option>
-                        <option value="Maintenance Required">Maintenance Required</option>
-                        <option value="Out of Order">Out of Order</option>
-                      </select>
-                    </td>
-                    <td className="px-6 py-3.5 text-right">
-                      <div className="inline-flex items-center gap-1.5">
-                        <button
-                          onClick={() => openEditEq(eq)}
-                          className="p-1.5 rounded-lg text-zinc-500 hover:text-[#0A0A0A] hover:bg-zinc-100 transition cursor-pointer"
-                          aria-label="Edit equipment"
-                        >
-                          <Pencil className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={() => deleteEquipment(eq.id)}
-                          className="p-1.5 rounded-lg text-zinc-400 hover:text-[#CC0000] hover:bg-red-50 transition cursor-pointer"
-                          aria-label="Delete equipment"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
+                {filteredEq.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-6 py-8 text-center text-zinc-500">
+                      {showArchivedEquipment ? 'No archived equipment.' : 'No equipment in this category.'}
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  filteredEq.map((eq) => (
+                    <tr key={eq.id}>
+                      <td className="px-6 py-3.5">
+                        <p className="font-semibold text-[#0A0A0A]">{eq.name}</p>
+                        <p className="text-xs text-zinc-500">{eq.notes || eq.code}</p>
+                      </td>
+                      <td className="px-6 py-3.5 text-zinc-600">{eq.category}</td>
+                      <td className="px-6 py-3.5 font-mono-num font-semibold">{eq.quantity}</td>
+                      <td className="px-6 py-3.5">
+                        {showArchivedEquipment ? (
+                          <StatusBadge status="ARCHIVED" />
+                        ) : (
+                          <select
+                            value={eq.status}
+                            onChange={(e) => updateEquipment(eq.id, { status: e.target.value })}
+                            className="h-8 px-2 text-xs font-semibold bg-white border border-zinc-200 rounded-md focus:outline-none focus:border-[#0A0A0A]"
+                          >
+                            <option value="Operational">Operational</option>
+                            <option value="Maintenance Required">Maintenance Required</option>
+                            <option value="Out of Order">Out of Order</option>
+                          </select>
+                        )}
+                      </td>
+                      <td className="px-6 py-3.5 text-right">
+                        {showArchivedEquipment ? (
+                          <Button size="sm" variant="secondary" onClick={() => restoreEquipment(eq.id)}>
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>Restore</span>
+                          </Button>
+                        ) : (
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              onClick={() => openEditEq(eq)}
+                              className="p-1.5 rounded-lg text-zinc-500 hover:text-[#0A0A0A] hover:bg-zinc-100 transition cursor-pointer"
+                              aria-label="Edit equipment"
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </button>
+                            <button
+                              onClick={() =>
+                                setConfirmAction({
+                                  type: 'archiveEquipment',
+                                  id: eq.id,
+                                  variant: 'danger',
+                                  title: 'Archive Equipment',
+                                  message: `Archive "${eq.name}" from active inventory? You can restore it anytime from the Archived tab.`,
+                                  confirmLabel: 'Archive Equipment',
+                                })
+                              }
+                              className="p-1.5 rounded-lg text-zinc-400 hover:text-[#CC0000] hover:bg-red-50 transition cursor-pointer"
+                              aria-label="Archive equipment"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -743,6 +1047,11 @@ export default function AdminViews({ activeTab, setActiveTab }) {
           title={editingEq ? `Edit Equipment — ${editingEq.name}` : 'Add Gym Equipment'}
         >
           <form onSubmit={handleSaveEq} className="space-y-4">
+            {eqError && (
+              <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-[#CC0000]">
+                {eqError}
+              </div>
+            )}
             <InputField
               label="Equipment Name"
               id="eq-name"
@@ -780,26 +1089,64 @@ export default function AdminViews({ activeTab, setActiveTab }) {
               placeholder="Floor zone or maintenance notes"
             />
             <div className="flex justify-end gap-2">
-              <Button variant="secondary" onClick={() => setEqOpen(false)}>
+              <Button variant="secondary" onClick={() => setEqOpen(false)} disabled={savingEq}>
                 Cancel
               </Button>
-              <Button type="submit">{editingEq ? 'Save Changes' : 'Save Equipment'}</Button>
+              <Button type="submit" disabled={savingEq}>
+                {savingEq ? 'Saving...' : editingEq ? 'Save Changes' : 'Save Equipment'}
+              </Button>
             </div>
           </form>
         </Modal>
+        {confirmModalEl}
       </div>
     );
   }
 
   // 5. SYSTEM SETTINGS
-  const handleSaveSettings = (e) => {
+  return (
+    <SystemSettingsPanel
+      key={state.settings.updatedAt || 'init'}
+      initialSettings={state.settings}
+      onSave={updateSettings}
+    />
+  );
+}
+
+function SystemSettingsPanel({ initialSettings, onSave }) {
+  const [settingsForm, setSettingsForm] = useState(initialSettings);
+  const [settingsError, setSettingsError] = useState('');
+  const [savingSettings, setSavingSettings] = useState(false);
+
+  const handleSaveSettings = async (e) => {
     e.preventDefault();
-    updateSettings({
-      ...settingsForm,
-      monthlyFee: Number(settingsForm.monthlyFee),
-      yearlyFee: Number(settingsForm.yearlyFee),
-      dayPassFee: Number(settingsForm.dayPassFee),
-    });
+    setSettingsError('');
+    const err = firstError(
+      validateNumberRange(settingsForm.monthlyFee, 'Monthly fee', { min: 1, max: 1000000 }),
+      validateNumberRange(settingsForm.yearlyFee, 'Yearly fee', { min: 1, max: 1000000 }),
+      validateNumberRange(settingsForm.dayPassFee, 'Walk-in pass fee', { min: 1, max: 1000000 }),
+      validatePhone(settingsForm.gcashNumber, 'GCash number', { required: true }),
+      validatePhone(settingsForm.mayaNumber, 'Maya number', { required: true }),
+      validateOptionalUrl(settingsForm.qrCodeUrl, 'Payment QR URL', { allowDataImage: true }),
+      validateOptionalUrl(settingsForm.promoBannerUrl, 'Banner image URL', { allowDataImage: true })
+    );
+    if (err) {
+      setSettingsError(err);
+      return;
+    }
+
+    setSavingSettings(true);
+    try {
+      const res = await onSave({
+        ...settingsForm,
+        monthlyFee: Number(settingsForm.monthlyFee),
+        yearlyFee: Number(settingsForm.yearlyFee),
+        dayPassFee: Number(settingsForm.dayPassFee),
+      });
+      if (res && !res.ok) setSettingsError(res.error);
+    } finally {
+      setSavingSettings(false);
+    }
   };
 
   return (
@@ -808,6 +1155,12 @@ export default function AdminViews({ activeTab, setActiveTab }) {
         title="System Settings"
         subtitle="Configure live membership pricing, e-wallet credentials, and promotional banners."
       />
+
+      {settingsError && (
+        <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-[#CC0000]">
+          {settingsError}
+        </div>
+      )}
 
       <form onSubmit={handleSaveSettings} className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <Card className="p-6 space-y-4">
@@ -897,8 +1250,8 @@ export default function AdminViews({ activeTab, setActiveTab }) {
           </div>
 
           <div className="pt-4 border-t border-zinc-100 flex justify-end">
-            <Button type="submit" size="lg">
-              Save System Settings
+            <Button type="submit" size="lg" disabled={savingSettings}>
+              {savingSettings ? 'Saving...' : 'Save System Settings'}
             </Button>
           </div>
         </Card>

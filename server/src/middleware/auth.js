@@ -1,7 +1,13 @@
 import jwt from 'jsonwebtoken';
 import prisma from '../config/prisma.js';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'dev_fallback_secret';
+const JWT_SECRET =
+  process.env.JWT_SECRET ||
+  (process.env.NODE_ENV === 'production'
+    ? (() => {
+        throw new Error('JWT_SECRET environment variable is required in production.');
+      })()
+    : 'dev_fallback_secret');
 
 export function signToken(user) {
   return jwt.sign({ userId: user.id, role: user.role }, JWT_SECRET, {

@@ -4,6 +4,7 @@ import { getDaysRemaining, useStore } from '../../services/store';
 import {
   Button,
   Card,
+  ConfirmModal,
   InputField,
   Modal,
   PageHeader,
@@ -12,6 +13,7 @@ import {
   StatusBadge,
 } from '../../components/ui/Primitives';
 import TrainerSchedulesMatrix from '../shared/TrainerSchedulesMatrix';
+import { firstError, validateEmail, validatePersonName, validatePhone } from '../../utils/validators';
 
 export default function StaffViews({ activeTab, setActiveTab }) {
   const { state, logWalkinPass, manualCheckin, verifyPayment, createMember, updateMember, deleteMember } = useStore();
@@ -26,6 +28,41 @@ export default function StaffViews({ activeTab, setActiveTab }) {
   // Create / Edit Member modal state
   const [memberModalOpen, setMemberModalOpen] = useState(false);
   const [editingMember, setEditingMember] = useState(null);
+  const [memberError, setMemberError] = useState('');
+  const [walkinError, setWalkinError] = useState('');
+  const [savingMember, setSavingMember] = useState(false);
+  const [savingWalkin, setSavingWalkin] = useState(false);
+  const [confirmAction, setConfirmAction] = useState(null);
+  const [confirming, setConfirming] = useState(false);
+
+  const runConfirmAction = async () => {
+    if (!confirmAction) return;
+    setConfirming(true);
+    try {
+      if (confirmAction.type === 'verifyPayment') {
+        await verifyPayment(confirmAction.paymentId, confirmAction.decision);
+        if (receiptPreview?.id === confirmAction.paymentId) setReceiptPreview(null);
+      } else if (confirmAction.type === 'archiveMember') {
+        await deleteMember(confirmAction.memberId);
+      }
+      setConfirmAction(null);
+    } finally {
+      setConfirming(false);
+    }
+  };
+
+  const confirmModalEl = (
+    <ConfirmModal
+      open={!!confirmAction}
+      onClose={() => setConfirmAction(null)}
+      onConfirm={runConfirmAction}
+      loading={confirming}
+      variant={confirmAction?.variant || 'danger'}
+      title={confirmAction?.title}
+      message={confirmAction?.message}
+      confirmLabel={confirmAction?.confirmLabel}
+    />
+  );
   const [memberForm, setMemberForm] = useState({
     name: '',
     email: '',
@@ -115,7 +152,21 @@ export default function StaffViews({ activeTab, setActiveTab }) {
                       <span className="font-mono-num text-[#CC0000]">₱{Number(p.amount).toLocaleString()}</span>
                     </div>
                     <p className="text-xs text-zinc-500 font-mono-num">{p.referenceNumber}</p>
-                    <Button size="sm" className="w-full" onClick={() => verifyPayment(p.id, 'VERIFIED')}>
+                    <Button
+                      size="sm"
+                      className="w-full"
+                      onClick={() =>
+                        setConfirmAction({
+                          type: 'verifyPayment',
+                          paymentId: p.id,
+                          decision: 'VERIFIED',
+                          variant: 'primary',
+                          title: 'Verify & Activate Payment',
+                          message: `Approve ${p.memberName}'s ${p.plan} payment (₱${Number(p.amount).toLocaleString()}, Ref: ${p.referenceNumber}) and activate their membership?`,
+                          confirmLabel: 'Approve & Activate',
+                        })
+                      }
+                    >
                       Verify & Activate
                     </Button>
                   </div>
@@ -127,17 +178,37 @@ export default function StaffViews({ activeTab, setActiveTab }) {
 
         <WalkinModal
           open={walkinOpen}
-          onClose={() => setWalkinOpen(false)}
+          onClose={() => {
+            setWalkinOpen(false);
+            setWalkinError('');
+          }}
           walkinName={walkinName}
           setWalkinName={setWalkinName}
+          walkinError={walkinError}
+          saving={savingWalkin}
           fee={state.settings.dayPassFee}
-          onSubmit={() => {
-            if (!walkinName.trim()) return;
-            logWalkinPass(walkinName);
-            setWalkinName('');
-            setWalkinOpen(false);
+          onSubmit={async () => {
+            const err = validatePersonName(walkinName, 'Guest name');
+            if (err) {
+              setWalkinError(err);
+              return;
+            }
+            setSavingWalkin(true);
+            try {
+              const res = await logWalkinPass(walkinName.trim());
+              if (!res?.ok) {
+                setWalkinError(res?.error || 'Failed to log walk-in pass.');
+                return;
+              }
+              setWalkinError('');
+              setWalkinName('');
+              setWalkinOpen(false);
+            } finally {
+              setSavingWalkin(false);
+            }
           }}
         />
+        {confirmModalEl}
       </div>
     );
   }
@@ -258,15 +329,34 @@ export default function StaffViews({ activeTab, setActiveTab }) {
 
         <WalkinModal
           open={walkinOpen}
-          onClose={() => setWalkinOpen(false)}
+          onClose={() => {
+            setWalkinOpen(false);
+            setWalkinError('');
+          }}
           walkinName={walkinName}
           setWalkinName={setWalkinName}
+          walkinError={walkinError}
+          saving={savingWalkin}
           fee={state.settings.dayPassFee}
-          onSubmit={() => {
-            if (!walkinName.trim()) return;
-            logWalkinPass(walkinName);
-            setWalkinName('');
-            setWalkinOpen(false);
+          onSubmit={async () => {
+            const err = validatePersonName(walkinName, 'Guest name');
+            if (err) {
+              setWalkinError(err);
+              return;
+            }
+            setSavingWalkin(true);
+            try {
+              const res = await logWalkinPass(walkinName.trim());
+              if (!res?.ok) {
+                setWalkinError(res?.error || 'Failed to log walk-in pass.');
+                return;
+              }
+              setWalkinError('');
+              setWalkinName('');
+              setWalkinOpen(false);
+            } finally {
+              setSavingWalkin(false);
+            }
           }}
         />
       </div>
@@ -322,14 +412,37 @@ export default function StaffViews({ activeTab, setActiveTab }) {
                         )}
                         {p.status === 'PENDING' && (
                           <>
-                            <Button size="sm" onClick={() => verifyPayment(p.id, 'VERIFIED')}>
+                            <Button
+                              size="sm"
+                              onClick={() =>
+                                setConfirmAction({
+                                  type: 'verifyPayment',
+                                  paymentId: p.id,
+                                  decision: 'VERIFIED',
+                                  variant: 'primary',
+                                  title: 'Approve Payment',
+                                  message: `Approve ${p.memberName}'s ${p.plan} payment (₱${Number(p.amount).toLocaleString()}, Ref: ${p.referenceNumber}) and activate membership?`,
+                                  confirmLabel: 'Approve & Activate',
+                                })
+                              }
+                            >
                               <Check className="w-3.5 h-3.5" />
                               <span>Approve</span>
                             </Button>
                             <Button
                               size="sm"
                               variant="danger"
-                              onClick={() => verifyPayment(p.id, 'REJECTED')}
+                              onClick={() =>
+                                setConfirmAction({
+                                  type: 'verifyPayment',
+                                  paymentId: p.id,
+                                  decision: 'REJECTED',
+                                  variant: 'danger',
+                                  title: 'Reject Payment',
+                                  message: `Reject ${p.memberName}'s payment submission (Ref: ${p.referenceNumber})? The member will be notified to re-submit.`,
+                                  confirmLabel: 'Reject Payment',
+                                })
+                              }
                               aria-label="Reject payment"
                             >
                               <X className="w-3.5 h-3.5" />
@@ -362,18 +475,32 @@ export default function StaffViews({ activeTab, setActiveTab }) {
                 <div className="flex justify-end gap-2">
                   <Button
                     variant="danger"
-                    onClick={() => {
-                      verifyPayment(receiptPreview.id, 'REJECTED');
-                      setReceiptPreview(null);
-                    }}
+                    onClick={() =>
+                      setConfirmAction({
+                        type: 'verifyPayment',
+                        paymentId: receiptPreview.id,
+                        decision: 'REJECTED',
+                        variant: 'danger',
+                        title: 'Reject Payment',
+                        message: `Reject ${receiptPreview.memberName}'s payment submission (Ref: ${receiptPreview.referenceNumber})?`,
+                        confirmLabel: 'Reject Payment',
+                      })
+                    }
                   >
                     Reject
                   </Button>
                   <Button
-                    onClick={() => {
-                      verifyPayment(receiptPreview.id, 'VERIFIED');
-                      setReceiptPreview(null);
-                    }}
+                    onClick={() =>
+                      setConfirmAction({
+                        type: 'verifyPayment',
+                        paymentId: receiptPreview.id,
+                        decision: 'VERIFIED',
+                        variant: 'primary',
+                        title: 'Approve Payment',
+                        message: `Approve ${receiptPreview.memberName}'s ${receiptPreview.plan} payment (₱${Number(receiptPreview.amount).toLocaleString()}) and activate membership?`,
+                        confirmLabel: 'Approve & Activate',
+                      })
+                    }
                   >
                     Approve & Activate
                   </Button>
@@ -382,6 +509,7 @@ export default function StaffViews({ activeTab, setActiveTab }) {
             </div>
           )}
         </Modal>
+        {confirmModalEl}
       </div>
     );
   }
@@ -400,6 +528,7 @@ export default function StaffViews({ activeTab, setActiveTab }) {
 
   const openCreateMember = () => {
     setEditingMember(null);
+    setMemberError('');
     setMemberForm({
       name: '',
       email: '',
@@ -414,6 +543,7 @@ export default function StaffViews({ activeTab, setActiveTab }) {
 
   const openEditMember = (m) => {
     setEditingMember(m);
+    setMemberError('');
     setMemberForm({
       name: m.name || '',
       email: m.email || '',
@@ -426,14 +556,34 @@ export default function StaffViews({ activeTab, setActiveTab }) {
     setMemberModalOpen(true);
   };
 
-  const handleMemberSave = (e) => {
+  const handleMemberSave = async (e) => {
     e.preventDefault();
-    if (editingMember) {
-      updateMember(editingMember.id, memberForm);
-      setMemberModalOpen(false);
-    } else {
-      const res = createMember(memberForm);
-      if (res.ok) setMemberModalOpen(false);
+    setMemberError('');
+    const err = firstError(
+      validatePersonName(memberForm.name, 'Full name'),
+      validatePhone(memberForm.phone, 'Phone number', { required: false }),
+      !editingMember ? validateEmail(memberForm.email) : null,
+      validatePersonName(memberForm.emergencyContactName, 'Emergency contact name', { required: false }),
+      validatePhone(memberForm.emergencyContactPhone, 'Emergency contact phone', { required: false })
+    );
+    if (err) {
+      setMemberError(err);
+      return;
+    }
+
+    setSavingMember(true);
+    try {
+      const res = editingMember
+        ? await updateMember(editingMember.id, memberForm)
+        : await createMember(memberForm);
+
+      if (res?.ok) {
+        setMemberModalOpen(false);
+      } else {
+        setMemberError(res?.error || 'Failed to save member.');
+      }
+    } finally {
+      setSavingMember(false);
     }
   };
 
@@ -498,9 +648,18 @@ export default function StaffViews({ activeTab, setActiveTab }) {
                         <Pencil className="w-4 h-4" />
                       </button>
                       <button
-                        onClick={() => deleteMember(m.id)}
+                        onClick={() =>
+                          setConfirmAction({
+                            type: 'archiveMember',
+                            memberId: m.id,
+                            variant: 'danger',
+                            title: 'Archive Member',
+                            message: `Archive ${m.name} (${m.email})? They will be removed from the active roster and blocked from signing in, while preserving payment and attendance history.`,
+                            confirmLabel: 'Archive Member',
+                          })
+                        }
                         className="p-1.5 rounded-lg text-zinc-400 hover:text-[#CC0000] hover:bg-red-50 transition cursor-pointer"
-                        aria-label="Delete member"
+                        aria-label="Archive member"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -524,6 +683,11 @@ export default function StaffViews({ activeTab, setActiveTab }) {
         }
       >
         <form onSubmit={handleMemberSave} className="space-y-3.5">
+          {memberError && (
+            <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-[#CC0000]">
+              {memberError}
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <InputField
               label="Full Name"
@@ -578,18 +742,21 @@ export default function StaffViews({ activeTab, setActiveTab }) {
             <option value="Yearly">Yearly</option>
           </SelectField>
           <div className="flex justify-end gap-2 pt-2">
-            <Button variant="secondary" onClick={() => setMemberModalOpen(false)}>
+            <Button variant="secondary" onClick={() => setMemberModalOpen(false)} disabled={savingMember}>
               Cancel
             </Button>
-            <Button type="submit">{editingMember ? 'Save Changes' : 'Create Account'}</Button>
+            <Button type="submit" disabled={savingMember}>
+              {savingMember ? 'Saving...' : editingMember ? 'Save Changes' : 'Create Account'}
+            </Button>
           </div>
         </form>
       </Modal>
+      {confirmModalEl}
     </div>
   );
 }
 
-function WalkinModal({ open, onClose, walkinName, setWalkinName, fee, onSubmit }) {
+function WalkinModal({ open, onClose, walkinName, setWalkinName, walkinError, saving = false, fee, onSubmit }) {
   return (
     <Modal
       open={open}
@@ -604,6 +771,11 @@ function WalkinModal({ open, onClose, walkinName, setWalkinName, fee, onSubmit }
         }}
         className="space-y-4"
       >
+        {walkinError && (
+          <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-[#CC0000]">
+            {walkinError}
+          </div>
+        )}
         <InputField
           label="Guest Full Name"
           id="walkin-name"
@@ -617,10 +789,12 @@ function WalkinModal({ open, onClose, walkinName, setWalkinName, fee, onSubmit }
           <span className="font-mono-num font-bold text-sm text-[#0A0A0A]">₱{Number(fee).toLocaleString()}</span>
         </div>
         <div className="flex justify-end gap-2">
-          <Button variant="secondary" onClick={onClose}>
+          <Button variant="secondary" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
-          <Button type="submit">Confirm & Log Entry</Button>
+          <Button type="submit" disabled={saving}>
+            {saving ? 'Logging...' : 'Confirm & Log Entry'}
+          </Button>
         </div>
       </form>
     </Modal>

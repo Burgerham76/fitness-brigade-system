@@ -1,13 +1,43 @@
 import { useState } from 'react';
 import { Check, Pencil, X } from 'lucide-react';
 import { useStore } from '../../services/store';
-import { Button, Card, InputField, Modal, PageHeader, StatTile, StatusBadge } from '../../components/ui/Primitives';
+import { Button, Card, ConfirmModal, InputField, Modal, PageHeader, StatTile, StatusBadge } from '../../components/ui/Primitives';
 import TrainerSchedulesMatrix from '../shared/TrainerSchedulesMatrix';
 
 export default function TrainerViews({ activeTab, setActiveTab }) {
   const { state, currentUser, respondEnrollment, updateEnrollmentSession } = useStore();
   const [editingClient, setEditingClient] = useState(null);
   const [sessionForm, setSessionForm] = useState({ schedule: '', notes: '' });
+  const [confirmAction, setConfirmAction] = useState(null);
+  const [confirming, setConfirming] = useState(false);
+
+  const handleConfirmEnrollment = async () => {
+    if (!confirmAction) return;
+    setConfirming(true);
+    try {
+      await respondEnrollment(confirmAction.id, confirmAction.decision);
+      setConfirmAction(null);
+    } finally {
+      setConfirming(false);
+    }
+  };
+
+  const confirmModalEl = (
+    <ConfirmModal
+      open={!!confirmAction}
+      onClose={() => setConfirmAction(null)}
+      onConfirm={handleConfirmEnrollment}
+      loading={confirming}
+      variant={confirmAction?.decision === 'ACCEPTED' ? 'primary' : 'danger'}
+      title={confirmAction?.decision === 'ACCEPTED' ? 'Accept Coaching Request' : 'Decline Coaching Request'}
+      message={
+        confirmAction?.decision === 'ACCEPTED'
+          ? `Accept ${confirmAction?.memberName} onto your active coaching roster and share your direct contact link?`
+          : `Decline the coaching request from ${confirmAction?.memberName}?`
+      }
+      confirmLabel={confirmAction?.decision === 'ACCEPTED' ? 'Accept Client' : 'Decline Request'}
+    />
+  );
 
   const myEnrollments = state.enrollments.filter((e) => e.trainerId === currentUser?.id);
   const pendingRequests = myEnrollments.filter((e) => e.status === 'PENDING');
@@ -58,10 +88,29 @@ export default function TrainerViews({ activeTab, setActiveTab }) {
                       <p className="text-xs text-zinc-500">{r.schedule}</p>
                     </div>
                     <div className="flex gap-1.5">
-                      <Button size="sm" onClick={() => respondEnrollment(r.id, 'ACCEPTED')}>
+                      <Button
+                        size="sm"
+                        onClick={() =>
+                          setConfirmAction({
+                            id: r.id,
+                            decision: 'ACCEPTED',
+                            memberName: r.memberName,
+                          })
+                        }
+                      >
                         Accept
                       </Button>
-                      <Button size="sm" variant="danger" onClick={() => respondEnrollment(r.id, 'REJECTED')}>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        onClick={() =>
+                          setConfirmAction({
+                            id: r.id,
+                            decision: 'REJECTED',
+                            memberName: r.memberName,
+                          })
+                        }
+                      >
                         Decline
                       </Button>
                     </div>
@@ -100,6 +149,7 @@ export default function TrainerViews({ activeTab, setActiveTab }) {
             )}
           </Card>
         </div>
+        {confirmModalEl}
       </div>
     );
   }
@@ -147,11 +197,30 @@ export default function TrainerViews({ activeTab, setActiveTab }) {
                       <td className="px-6 py-3.5 text-right">
                         {r.status === 'PENDING' && (
                           <div className="inline-flex gap-2">
-                            <Button size="sm" onClick={() => respondEnrollment(r.id, 'ACCEPTED')}>
+                            <Button
+                              size="sm"
+                              onClick={() =>
+                                setConfirmAction({
+                                  id: r.id,
+                                  decision: 'ACCEPTED',
+                                  memberName: r.memberName,
+                                })
+                              }
+                            >
                               <Check className="w-3.5 h-3.5" />
                               <span>Accept</span>
                             </Button>
-                            <Button size="sm" variant="danger" onClick={() => respondEnrollment(r.id, 'REJECTED')}>
+                            <Button
+                              size="sm"
+                              variant="danger"
+                              onClick={() =>
+                                setConfirmAction({
+                                  id: r.id,
+                                  decision: 'REJECTED',
+                                  memberName: r.memberName,
+                                })
+                              }
+                            >
                               <X className="w-3.5 h-3.5" />
                             </Button>
                           </div>
@@ -164,6 +233,7 @@ export default function TrainerViews({ activeTab, setActiveTab }) {
             </table>
           </div>
         </Card>
+        {confirmModalEl}
       </div>
     );
   }

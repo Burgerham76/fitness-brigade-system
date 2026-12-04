@@ -74,14 +74,18 @@ export function StoreProvider({ children }) {
       const capturedSyncId = ++latestSyncIdRef.current;
 
       try {
+        const canSeeLogs = activeUser.role !== 'TRAINER';
+        const includeArchivedUsers = activeUser.role === 'ADMIN';
+        const includeArchivedEq = ['ADMIN', 'OWNER'].includes(activeUser.role);
+
         const requests = [
           apiFetch('/settings'),
           apiFetch('/notifications'),
           apiFetch('/coaching/schedules'),
           apiFetch('/coaching/enrollments'),
-          apiFetch('/equipment'),
-          apiFetch('/attendance'),
-          apiFetch('/payments'),
+          apiFetch(includeArchivedEq ? '/equipment?includeArchived=true' : '/equipment'),
+          canSeeLogs ? apiFetch('/attendance') : Promise.resolve({ attendance: [] }),
+          canSeeLogs ? apiFetch('/payments') : Promise.resolve({ payments: [] }),
           apiFetch('/users/trainers'),
         ];
 
@@ -90,8 +94,10 @@ export function StoreProvider({ children }) {
         const isMember = activeUser.role === 'MEMBER';
         const shouldSyncUser = Boolean(syncUser && !userOverride);
 
-        if (canSeeMembers) requests.push(apiFetch('/users/members'));
-        if (isAdmin) requests.push(apiFetch('/users/personnel'));
+        if (canSeeMembers) {
+          requests.push(apiFetch(includeArchivedUsers ? '/users/members?includeArchived=true' : '/users/members'));
+        }
+        if (isAdmin) requests.push(apiFetch('/users/personnel?includeArchived=true'));
         if (isMember) requests.push(apiFetch('/workouts'));
         if (shouldSyncUser) requests.push(apiFetch('/auth/me'));
 
@@ -237,6 +243,53 @@ export function StoreProvider({ children }) {
     }
   };
 
+  const loginWithGoogle = async (credential) => {
+    try {
+      const data = await apiFetch('/auth/google', {
+        method: 'POST',
+        body: { credential },
+      });
+      sessionIdRef.current += 1;
+      setToken(data.token);
+      currentUserRef.current = data.user;
+      setCurrentUser(data.user);
+      await refreshData(data.user);
+      showToast(
+        data.isNewUser
+          ? `Welcome ${data.user.name}! Submit payment to activate your pass.`
+          : `Signed in as ${data.user.name}`
+      );
+      return { ok: true, user: data.user };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  };
+
+  const requestPasswordReset = async (email) => {
+    try {
+      const data = await apiFetch('/auth/forgot-password', {
+        method: 'POST',
+        body: { email },
+      });
+      return { ok: true, message: data.message };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  };
+
+  const confirmPasswordReset = async (payload) => {
+    try {
+      const data = await apiFetch('/auth/reset-password', {
+        method: 'POST',
+        body: payload,
+      });
+      showToast('Password reset successful.');
+      return { ok: true, message: data.message };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  };
+
   const switchDemoUser = async (email) => {
     const res = await login(email, 'password');
     if (!res.ok) showToast(res.error, 'error');
@@ -289,18 +342,24 @@ export function StoreProvider({ children }) {
       setCurrentUser(data.user);
       await refreshData(data.user);
       showToast('Profile settings updated.');
+      return { ok: true };
     } catch (err) {
       showToast(err.message, 'error');
+      return { ok: false, error: err.message };
     }
   };
 
   const changePassword = async ({ currentPassword, newPassword, confirmPassword }) => {
     try {
-      await apiFetch('/auth/change-password', {
+      const data = await apiFetch('/auth/change-password', {
         method: 'PATCH',
         body: { currentPassword, newPassword, confirmPassword },
       });
-      showToast('Password updated successfully.');
+      if (data.user) {
+        currentUserRef.current = data.user;
+        setCurrentUser(data.user);
+      }
+      showToast(data.message || 'Password updated successfully.');
       return { ok: true };
     } catch (err) {
       return { ok: false, error: err.message };
@@ -368,8 +427,12 @@ export function StoreProvider({ children }) {
       if (data.program) {
         setState((s) => ({ ...s, workouts: [data.program, ...(s.workouts || [])] }));
       }
-      showToast('Workout program generated.');
-      return data.program?.planJson || [];
+      showToast(
+        data.source === 'gemini-rag'
+          ? 'Workout program generated with Gemini AI & gym equipment RAG.'
+          : 'Workout program generated from operational gym equipment.'
+      );
+      return data.program?.planJson || null;
     } catch (err) {
       showToast(err.message, 'error');
       return null;
@@ -385,8 +448,10 @@ export function StoreProvider({ children }) {
       });
       await refreshData();
       showToast(`Walk-in pass logged for ${guestName}.`);
+      return { ok: true };
     } catch (err) {
       showToast(err.message, 'error');
+      return { ok: false, error: err.message };
     }
   };
 
@@ -427,7 +492,7 @@ export function StoreProvider({ children }) {
       return { ok: true };
     } catch (err) {
       showToast(err.message, 'error');
-      return { ok: false };
+      return { ok: false, error: err.message };
     }
   };
 
@@ -436,8 +501,10 @@ export function StoreProvider({ children }) {
       await apiFetch(`/users/members/${memberId}`, { method: 'PATCH', body: updates });
       await refreshData();
       showToast('Member record updated.');
+      return { ok: true };
     } catch (err) {
       showToast(err.message, 'error');
+      return { ok: false, error: err.message };
     }
   };
 
@@ -445,9 +512,38 @@ export function StoreProvider({ children }) {
     try {
       await apiFetch(`/users/members/${memberId}`, { method: 'DELETE' });
       await refreshData();
-      showToast('Member removed from active roster.');
+      showToast('Member archived.');
+      return { ok: true };
     } catch (err) {
       showToast(err.message, 'error');
+      return { ok: false, error: err.message };
+    }
+  };
+
+  const restoreMember = async (memberId) => {
+    try {
+      await apiFetch(`/users/members/${memberId}/restore`, { method: 'PATCH' });
+      await refreshData();
+      showToast('Member restored.');
+      return { ok: true };
+    } catch (err) {
+      showToast(err.message, 'error');
+      return { ok: false, error: err.message };
+    }
+  };
+
+  const deleteWorkout = async (workoutId) => {
+    try {
+      await apiFetch(`/workouts/${workoutId}`, { method: 'DELETE' });
+      setState((s) => ({
+        ...s,
+        workouts: (s.workouts || []).filter((w) => w.id !== workoutId),
+      }));
+      showToast('Saved workout deleted.');
+      return { ok: true };
+    } catch (err) {
+      showToast(err.message, 'error');
+      return { ok: false, error: err.message };
     }
   };
 
@@ -523,7 +619,7 @@ export function StoreProvider({ children }) {
       return { ok: true };
     } catch (err) {
       showToast(err.message, 'error');
-      return { ok: false };
+      return { ok: false, error: err.message };
     }
   };
 
@@ -532,8 +628,10 @@ export function StoreProvider({ children }) {
       await apiFetch(`/users/personnel/${userId}`, { method: 'PATCH', body: updates });
       await refreshData();
       showToast('Personnel account updated.');
+      return { ok: true };
     } catch (err) {
       showToast(err.message, 'error');
+      return { ok: false, error: err.message };
     }
   };
 
@@ -541,9 +639,23 @@ export function StoreProvider({ children }) {
     try {
       await apiFetch(`/users/personnel/${userId}`, { method: 'DELETE' });
       await refreshData();
-      showToast('Personnel account removed.');
+      showToast('Personnel account archived.');
+      return { ok: true };
     } catch (err) {
       showToast(err.message, 'error');
+      return { ok: false, error: err.message };
+    }
+  };
+
+  const restorePersonnel = async (userId) => {
+    try {
+      await apiFetch(`/users/personnel/${userId}/restore`, { method: 'PATCH' });
+      await refreshData();
+      showToast('Personnel account restored.');
+      return { ok: true };
+    } catch (err) {
+      showToast(err.message, 'error');
+      return { ok: false, error: err.message };
     }
   };
 
@@ -559,8 +671,10 @@ export function StoreProvider({ children }) {
       await apiFetch('/equipment', { method: 'POST', body: item });
       await refreshData();
       showToast(`${item.name} added to inventory.`);
+      return { ok: true };
     } catch (err) {
       showToast(err.message, 'error');
+      return { ok: false, error: err.message };
     }
   };
 
@@ -569,8 +683,10 @@ export function StoreProvider({ children }) {
       await apiFetch(`/equipment/${id}`, { method: 'PATCH', body: updates });
       await refreshData();
       showToast('Equipment updated.');
+      return { ok: true };
     } catch (err) {
       showToast(err.message, 'error');
+      return { ok: false, error: err.message };
     }
   };
 
@@ -578,9 +694,23 @@ export function StoreProvider({ children }) {
     try {
       await apiFetch(`/equipment/${id}`, { method: 'DELETE' });
       await refreshData();
-      showToast('Equipment removed.');
+      showToast('Equipment archived.');
+      return { ok: true };
     } catch (err) {
       showToast(err.message, 'error');
+      return { ok: false, error: err.message };
+    }
+  };
+
+  const restoreEquipment = async (id) => {
+    try {
+      await apiFetch(`/equipment/${id}/restore`, { method: 'PATCH' });
+      await refreshData();
+      showToast('Equipment restored.');
+      return { ok: true };
+    } catch (err) {
+      showToast(err.message, 'error');
+      return { ok: false, error: err.message };
     }
   };
 
@@ -589,8 +719,10 @@ export function StoreProvider({ children }) {
       await apiFetch('/settings', { method: 'PUT', body: updates });
       await refreshData();
       showToast('System settings saved.');
+      return { ok: true };
     } catch (err) {
       showToast(err.message, 'error');
+      return { ok: false, error: err.message };
     }
   };
 
@@ -610,6 +742,9 @@ export function StoreProvider({ children }) {
         toast,
         showToast,
         login,
+        loginWithGoogle,
+        requestPasswordReset,
+        confirmPasswordReset,
         switchDemoUser,
         registerMember,
         logout,
@@ -619,11 +754,13 @@ export function StoreProvider({ children }) {
         createMember,
         updateMember,
         deleteMember,
+        restoreMember,
         refreshData,
         selfCheckin,
         submitPayment,
         requestEnrollment,
         generateWorkout,
+        deleteWorkout,
         logWalkinPass,
         manualCheckin,
         verifyPayment,
@@ -635,10 +772,12 @@ export function StoreProvider({ children }) {
         createPersonnel,
         updatePersonnel,
         deletePersonnel,
+        restorePersonnel,
         toggleUserStatus,
         addEquipment,
         updateEquipment,
         deleteEquipment,
+        restoreEquipment,
         updateSettings,
       }}
     >

@@ -4,6 +4,8 @@ import prisma from '../config/prisma.js';
 import { RECEIPTS_BUCKET, supabase } from '../config/supabase.js';
 import { requireRole, verifyToken } from '../middleware/auth.js';
 import { sanitizeUser } from './auth.js';
+import { sendPaymentStatusEmail } from '../config/mailer.js';
+import { firstError, validateOptionalUrl, validateReferenceNumber } from '../utils/validators.js';
 
 const router = Router();
 const upload = multer({
@@ -12,7 +14,7 @@ const upload = multer({
 });
 
 // GET /api/payments
-router.get('/', verifyToken, async (req, res) => {
+router.get('/', verifyToken, requireRole('MEMBER', 'STAFF', 'ADMIN', 'OWNER'), async (req, res) => {
   try {
     const where = req.user.role === 'MEMBER' ? { userId: req.user.id } : {};
     const payments = await prisma.payment.findMany({
@@ -35,8 +37,14 @@ router.get('/', verifyToken, async (req, res) => {
 router.post('/', verifyToken, requireRole('MEMBER'), upload.single('receipt'), async (req, res) => {
   try {
     const { plan, method, referenceNumber, receiptUrl: bodyReceiptUrl } = req.body;
-    if (!referenceNumber?.trim()) {
-      return res.status(400).json({ error: 'Transaction reference number is required.' });
+    const validationError = firstError(
+      validateReferenceNumber(referenceNumber),
+      !req.file && bodyReceiptUrl
+        ? validateOptionalUrl(bodyReceiptUrl, 'Receipt URL', { allowDataImage: true })
+        : null
+    );
+    if (validationError) {
+      return res.status(400).json({ error: validationError });
     }
 
     const settings = await prisma.systemSetting.findUnique({ where: { id: 1 } });
@@ -150,6 +158,22 @@ router.patch('/:id/verify', verifyToken, requireRole('STAFF', 'ADMIN'), async (r
 
       return { updatedPayment, updatedMember };
     });
+
+    const targetMember =
+      result.updatedMember || (await prisma.user.findUnique({ where: { id: payment.userId } }));
+    if (targetMember?.email) {
+      sendPaymentStatusEmail({
+        to: targetMember.email,
+        name: targetMember.name,
+        decision,
+        plan: payment.plan,
+        amount: payment.amount,
+        referenceNumber: payment.referenceNumber,
+        membershipEnd: targetMember.membershipEnd
+          ? targetMember.membershipEnd.toISOString().split('T')[0]
+          : null,
+      }).catch(() => {});
+    }
 
     res.json({
       payment: {

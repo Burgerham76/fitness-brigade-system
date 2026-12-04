@@ -40,9 +40,9 @@ router.put('/schedules/:trainerId', verifyToken, requireRole('TRAINER', 'STAFF',
 // GET /api/coaching/enrollments
 router.get('/enrollments', verifyToken, async (req, res) => {
   try {
-    let where = {};
-    if (req.user.role === 'MEMBER') where = { memberId: req.user.id };
-    else if (req.user.role === 'TRAINER') where = { trainerId: req.user.id };
+    let where = { isDeleted: false };
+    if (req.user.role === 'MEMBER') where = { memberId: req.user.id, isDeleted: false };
+    else if (req.user.role === 'TRAINER') where = { trainerId: req.user.id, isDeleted: false };
 
     const enrollments = await prisma.coachingEnrollment.findMany({
       where,
@@ -71,6 +71,7 @@ router.post('/enrollments', verifyToken, requireRole('MEMBER'), requireActiveMem
       where: {
         memberId: req.user.id,
         trainerId,
+        isDeleted: false,
         status: { in: ['PENDING', 'ACCEPTED'] },
       },
     });
@@ -163,8 +164,9 @@ router.post('/assign', verifyToken, requireRole('ADMIN'), async (req, res) => {
     }
 
     const assignment = await prisma.$transaction(async (tx) => {
-      await tx.coachingEnrollment.deleteMany({
-        where: { memberId, status: { in: ['ACCEPTED', 'PENDING'] } },
+      await tx.coachingEnrollment.updateMany({
+        where: { memberId, isDeleted: false, status: { in: ['ACCEPTED', 'PENDING'] } },
+        data: { isDeleted: true, endedAt: new Date() },
       });
 
       return tx.coachingEnrollment.create({
@@ -192,11 +194,12 @@ router.post('/assign', verifyToken, requireRole('ADMIN'), async (req, res) => {
   }
 });
 
-// DELETE /api/coaching/assign/:memberId — ADMIN ONLY: unassign active trainer
+// DELETE /api/coaching/assign/:memberId — ADMIN ONLY: archive active trainer assignment
 router.delete('/assign/:memberId', verifyToken, requireRole('ADMIN'), async (req, res) => {
   try {
-    await prisma.coachingEnrollment.deleteMany({
-      where: { memberId: req.params.memberId, status: 'ACCEPTED' },
+    await prisma.coachingEnrollment.updateMany({
+      where: { memberId: req.params.memberId, isDeleted: false, status: 'ACCEPTED' },
+      data: { isDeleted: true, endedAt: new Date() },
     });
     res.json({ ok: true });
   } catch (err) {

@@ -60,6 +60,7 @@ export function StatusBadge({ status }) {
     INACTIVE: 'bg-zinc-100 text-zinc-600 border-zinc-200',
     REJECTED: 'bg-red-50 text-[#CC0000] border-red-200',
     'Out of Order': 'bg-red-50 text-[#CC0000] border-red-200',
+    ARCHIVED: 'bg-zinc-100 text-zinc-500 border-zinc-200',
   };
   const style = map[status] || 'bg-zinc-100 text-zinc-700 border-zinc-200';
   return (
@@ -118,6 +119,37 @@ export function Modal({ open, onClose, title, subtitle, children, maxWidth = 'ma
         <div className="p-6 max-h-[80vh] overflow-y-auto">{children}</div>
       </div>
     </div>
+  );
+}
+
+export function ConfirmModal({
+  open,
+  onClose,
+  onConfirm,
+  title = 'Confirm Action',
+  message,
+  confirmLabel = 'Confirm',
+  variant = 'danger',
+  loading = false,
+}) {
+  return (
+    <Modal open={open} onClose={onClose} title={title} maxWidth="max-w-md">
+      <div className="space-y-5">
+        <p className="text-sm text-zinc-600 leading-relaxed">{message}</p>
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={onClose} disabled={loading}>
+            Cancel
+          </Button>
+          <Button
+            variant={variant === 'danger' ? 'primary' : variant}
+            onClick={onConfirm}
+            disabled={loading}
+          >
+            {loading ? 'Processing...' : confirmLabel}
+          </Button>
+        </div>
+      </div>
+    </Modal>
   );
 }
 

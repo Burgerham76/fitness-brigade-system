@@ -14,7 +14,7 @@ router.get('/analytics', verifyToken, requireRole('OWNER', 'ADMIN'), async (_req
         prisma.user.count({ where: { isDeleted: false, role: 'MEMBER', status: 'ACTIVE' } }),
         prisma.attendance.groupBy({ by: ['type'], _count: { _all: true } }),
         prisma.user.findMany({ where: { isDeleted: false, role: 'TRAINER' }, select: { id: true, name: true } }),
-        prisma.coachingEnrollment.findMany({ where: { status: 'ACCEPTED' }, select: { trainerId: true } }),
+        prisma.coachingEnrollment.findMany({ where: { status: 'ACCEPTED', isDeleted: false }, select: { trainerId: true } }),
       ]);
 
     const subscriptionRevenue = verifiedPayments.reduce((s, p) => s + p.amount, 0);

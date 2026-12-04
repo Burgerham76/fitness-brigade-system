@@ -1,8 +1,20 @@
+import crypto from 'node:crypto';
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import prisma from '../config/prisma.js';
 import { requireRole, verifyToken } from '../middleware/auth.js';
 import { sanitizeUser } from './auth.js';
+import { sendAccountCredentialsEmail } from '../config/mailer.js';
+import {
+  firstError,
+  validateEmail,
+  validateOptionalUrl,
+  validatePassword,
+  validatePersonName,
+  validatePhone,
+} from '../utils/validators.js';
+
+const ALLOWED_PERSONNEL_ROLES = ['STAFF', 'TRAINER', 'ADMIN', 'OWNER'];
 
 const router = Router();
 
@@ -31,10 +43,11 @@ router.get('/trainers', verifyToken, async (_req, res) => {
 });
 
 // GET /api/users/members — Staff & Admin
-router.get('/members', verifyToken, requireRole('STAFF', 'ADMIN', 'OWNER'), async (_req, res) => {
+router.get('/members', verifyToken, requireRole('STAFF', 'ADMIN', 'OWNER'), async (req, res) => {
   try {
+    const includeArchived = req.query.includeArchived === 'true' && req.user.role === 'ADMIN';
     const members = await prisma.user.findMany({
-      where: { isDeleted: false, role: 'MEMBER' },
+      where: includeArchived ? { role: 'MEMBER' } : { isDeleted: false, role: 'MEMBER' },
       orderBy: { createdAt: 'desc' },
     });
     res.json({ members: members.map(sanitizeUser) });
@@ -47,16 +60,38 @@ router.get('/members', verifyToken, requireRole('STAFF', 'ADMIN', 'OWNER'), asyn
 router.post('/members', verifyToken, requireRole('STAFF', 'ADMIN'), async (req, res) => {
   try {
     const { name, email, phone, address, emergencyContactName, emergencyContactPhone, plan } = req.body;
-    if (!name?.trim() || !email?.trim()) {
-      return res.status(400).json({ error: 'Name and email are required.' });
+    const validationError = firstError(
+      validatePersonName(name, 'Full name'),
+      validateEmail(email),
+      validatePhone(phone, 'Phone number', { required: false }),
+      validatePersonName(emergencyContactName, 'Emergency contact name', { required: false }),
+      validatePhone(emergencyContactPhone, 'Emergency contact phone', { required: false })
+    );
+    if (validationError) {
+      return res.status(400).json({ error: validationError });
+    }
+    if (req.params.id === req.user.id && status === 'INACTIVE') {
+      return res.status(400).json({ error: 'You cannot deactivate your own admin account.' });
+    }
+    if (req.params.id === req.user.id && role && role !== 'ADMIN') {
+      return res.status(400).json({ error: 'You cannot change your own admin role.' });
+    }
+    const target = await prisma.user.findUnique({ where: { id: req.params.id } });
+    if (!target || target.isDeleted || target.role === 'MEMBER') {
+      return res.status(404).json({ error: 'Personnel account not found.' });
     }
     const normalizedEmail = email.trim().toLowerCase();
     const exists = await prisma.user.findUnique({ where: { email: normalizedEmail } });
     if (exists && !exists.isDeleted) {
       return res.status(409).json({ error: 'Email is already registered.' });
     }
+    if (exists && exists.isDeleted) {
+      return res.status(409).json({
+        error: 'An archived account already uses this email. Restore it from Archived Members instead.',
+      });
+    }
 
-    const tempPassword = Math.random().toString(36).slice(-8);
+    const tempPassword = crypto.randomBytes(5).toString('hex');
     const passwordHash = await bcrypt.hash(tempPassword, 10);
 
     const member = await prisma.user.create({
@@ -75,6 +110,13 @@ router.post('/members', verifyToken, requireRole('STAFF', 'ADMIN'), async (req, 
       },
     });
 
+    sendAccountCredentialsEmail({
+      to: member.email,
+      name: member.name,
+      role: 'MEMBER',
+      tempPassword,
+    }).catch(() => {});
+
     res.status(201).json({ member: sanitizeUser(member) });
   } catch (err) {
     console.error('Create member error:', err);
@@ -86,6 +128,23 @@ router.post('/members', verifyToken, requireRole('STAFF', 'ADMIN'), async (req, 
 router.patch('/members/:id', verifyToken, requireRole('STAFF', 'ADMIN'), async (req, res) => {
   try {
     const { name, phone, address, emergencyContactName, emergencyContactPhone, plan } = req.body;
+    const validationError = firstError(
+      name !== undefined ? validatePersonName(name, 'Full name') : null,
+      phone !== undefined ? validatePhone(phone, 'Phone number', { required: false }) : null,
+      emergencyContactName !== undefined
+        ? validatePersonName(emergencyContactName, 'Emergency contact name', { required: false })
+        : null,
+      emergencyContactPhone !== undefined
+        ? validatePhone(emergencyContactPhone, 'Emergency contact phone', { required: false })
+        : null
+    );
+    if (validationError) {
+      return res.status(400).json({ error: validationError });
+    }
+    const target = await prisma.user.findUnique({ where: { id: req.params.id } });
+    if (!target || target.isDeleted || target.role !== 'MEMBER') {
+      return res.status(404).json({ error: 'Active member not found.' });
+    }
     const updated = await prisma.user.update({
       where: { id: req.params.id },
       data: {
@@ -106,21 +165,43 @@ router.patch('/members/:id', verifyToken, requireRole('STAFF', 'ADMIN'), async (
 // DELETE /api/users/members/:id — Soft delete
 router.delete('/members/:id', verifyToken, requireRole('STAFF', 'ADMIN'), async (req, res) => {
   try {
+    const target = await prisma.user.findUnique({ where: { id: req.params.id } });
+    if (!target || target.isDeleted || target.role !== 'MEMBER') {
+      return res.status(404).json({ error: 'Active member not found.' });
+    }
     await prisma.user.update({
       where: { id: req.params.id },
-      data: { isDeleted: true },
+      data: { isDeleted: true, deletedAt: new Date() },
     });
     res.json({ ok: true });
   } catch (err) {
-    res.status(500).json({ error: 'Failed to delete member.' });
+    res.status(500).json({ error: 'Failed to archive member.' });
+  }
+});
+
+// PATCH /api/users/members/:id/restore — Admin restore archived member
+router.patch('/members/:id/restore', verifyToken, requireRole('ADMIN'), async (req, res) => {
+  try {
+    const target = await prisma.user.findUnique({ where: { id: req.params.id } });
+    if (!target || target.role !== 'MEMBER') {
+      return res.status(404).json({ error: 'Member not found.' });
+    }
+    const restored = await prisma.user.update({
+      where: { id: req.params.id },
+      data: { isDeleted: false, deletedAt: null },
+    });
+    res.json({ member: sanitizeUser(restored) });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to restore member.' });
   }
 });
 
 // GET /api/users/personnel — Admin
-router.get('/personnel', verifyToken, requireRole('ADMIN'), async (_req, res) => {
+router.get('/personnel', verifyToken, requireRole('ADMIN'), async (req, res) => {
   try {
+    const includeArchived = req.query.includeArchived === 'true';
     const personnel = await prisma.user.findMany({
-      where: { isDeleted: false, role: { not: 'MEMBER' } },
+      where: includeArchived ? { role: { not: 'MEMBER' } } : { isDeleted: false, role: { not: 'MEMBER' } },
       orderBy: { createdAt: 'desc' },
     });
     res.json({ personnel: personnel.map(sanitizeUser) });
@@ -133,16 +214,40 @@ router.get('/personnel', verifyToken, requireRole('ADMIN'), async (_req, res) =>
 router.post('/personnel', verifyToken, requireRole('ADMIN'), async (req, res) => {
   try {
     const { name, email, role, phone, specialty, contactLink, password } = req.body;
-    if (!name?.trim() || !email?.trim() || !role) {
-      return res.status(400).json({ error: 'Name, email, and role are required.' });
+    const validationError = firstError(
+      validatePersonName(name, 'Full name'),
+      validateEmail(email),
+      !ALLOWED_PERSONNEL_ROLES.includes(role) ? 'Invalid personnel role.' : null,
+      validatePhone(phone, 'Phone number', { required: false }),
+      validateOptionalUrl(contactLink, 'Contact link'),
+      password !== undefined && password !== '' ? validatePassword(password) : null
+    );
+    if (validationError) {
+      return res.status(400).json({ error: validationError });
+    }
+    if (req.params.id === req.user.id && status === 'INACTIVE') {
+      return res.status(400).json({ error: 'You cannot deactivate your own admin account.' });
+    }
+    if (req.params.id === req.user.id && role && role !== 'ADMIN') {
+      return res.status(400).json({ error: 'You cannot change your own admin role.' });
+    }
+    const target = await prisma.user.findUnique({ where: { id: req.params.id } });
+    if (!target || target.isDeleted || target.role === 'MEMBER') {
+      return res.status(404).json({ error: 'Personnel account not found.' });
     }
     const normalizedEmail = email.trim().toLowerCase();
     const exists = await prisma.user.findUnique({ where: { email: normalizedEmail } });
     if (exists && !exists.isDeleted) {
       return res.status(409).json({ error: 'Email already in use.' });
     }
+    if (exists && exists.isDeleted) {
+      return res.status(409).json({
+        error: 'An archived personnel account uses this email. Restore it from Archived Personnel instead.',
+      });
+    }
 
-    const passwordHash = await bcrypt.hash(password || 'password', 10);
+    const tempPassword = password?.trim() || crypto.randomBytes(5).toString('hex');
+    const passwordHash = await bcrypt.hash(tempPassword, 10);
     const user = await prisma.user.create({
       data: {
         name: name.trim(),
@@ -156,6 +261,14 @@ router.post('/personnel', verifyToken, requireRole('ADMIN'), async (req, res) =>
         contactLink: contactLink?.trim() || '',
       },
     });
+
+    sendAccountCredentialsEmail({
+      to: user.email,
+      name: user.name,
+      role: user.role,
+      tempPassword,
+    }).catch(() => {});
+
     res.status(201).json({ user: sanitizeUser(user) });
   } catch (err) {
     res.status(500).json({ error: 'Failed to create personnel account.' });
@@ -166,6 +279,25 @@ router.post('/personnel', verifyToken, requireRole('ADMIN'), async (req, res) =>
 router.patch('/personnel/:id', verifyToken, requireRole('ADMIN'), async (req, res) => {
   try {
     const { name, role, phone, specialty, contactLink, status } = req.body;
+    const validationError = firstError(
+      name !== undefined ? validatePersonName(name, 'Full name') : null,
+      role !== undefined && !ALLOWED_PERSONNEL_ROLES.includes(role) ? 'Invalid personnel role.' : null,
+      phone !== undefined ? validatePhone(phone, 'Phone number', { required: false }) : null,
+      contactLink !== undefined ? validateOptionalUrl(contactLink, 'Contact link') : null
+    );
+    if (validationError) {
+      return res.status(400).json({ error: validationError });
+    }
+    if (req.params.id === req.user.id && status === 'INACTIVE') {
+      return res.status(400).json({ error: 'You cannot deactivate your own admin account.' });
+    }
+    if (req.params.id === req.user.id && role && role !== 'ADMIN') {
+      return res.status(400).json({ error: 'You cannot change your own admin role.' });
+    }
+    const target = await prisma.user.findUnique({ where: { id: req.params.id } });
+    if (!target || target.isDeleted || target.role === 'MEMBER') {
+      return res.status(404).json({ error: 'Personnel account not found.' });
+    }
     const updated = await prisma.user.update({
       where: { id: req.params.id },
       data: {
@@ -186,13 +318,37 @@ router.patch('/personnel/:id', verifyToken, requireRole('ADMIN'), async (req, re
 // DELETE /api/users/personnel/:id — Admin soft delete
 router.delete('/personnel/:id', verifyToken, requireRole('ADMIN'), async (req, res) => {
   try {
+    if (req.params.id === req.user.id) {
+      return res.status(400).json({ error: 'You cannot archive your own admin account.' });
+    }
+    const target = await prisma.user.findUnique({ where: { id: req.params.id } });
+    if (!target || target.isDeleted || target.role === 'MEMBER') {
+      return res.status(404).json({ error: 'Personnel account not found.' });
+    }
     await prisma.user.update({
       where: { id: req.params.id },
-      data: { isDeleted: true },
+      data: { isDeleted: true, deletedAt: new Date() },
     });
     res.json({ ok: true });
   } catch (err) {
-    res.status(500).json({ error: 'Failed to remove personnel account.' });
+    res.status(500).json({ error: 'Failed to archive personnel account.' });
+  }
+});
+
+// PATCH /api/users/personnel/:id/restore — Admin restore archived personnel
+router.patch('/personnel/:id/restore', verifyToken, requireRole('ADMIN'), async (req, res) => {
+  try {
+    const target = await prisma.user.findUnique({ where: { id: req.params.id } });
+    if (!target || target.role === 'MEMBER') {
+      return res.status(404).json({ error: 'Personnel account not found.' });
+    }
+    const restored = await prisma.user.update({
+      where: { id: req.params.id },
+      data: { isDeleted: false, deletedAt: null },
+    });
+    res.json({ user: sanitizeUser(restored) });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to restore personnel account.' });
   }
 });
 

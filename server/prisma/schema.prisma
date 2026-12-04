@@ -62,6 +62,11 @@ model User {
   plan                  String?        @default("Monthly")
   membershipEnd         DateTime?
   isDeleted             Boolean        @default(false)
+  deletedAt             DateTime?
+  googleId              String?        @unique
+  authProvider          String         @default("LOCAL")
+  resetTokenHash        String?
+  resetTokenExpiresAt   DateTime?
   createdAt             DateTime       @default(now())
   updatedAt             DateTime       @updatedAt
 
@@ -125,6 +130,8 @@ model CoachingEnrollment {
   assignedBy    AssignmentSource @default(MEMBER_REQUEST)
   notes         String?
   contactLink   String?
+  isDeleted     Boolean          @default(false)
+  endedAt       DateTime?
   dateSubmitted DateTime         @default(now())
   updatedAt     DateTime         @updatedAt
 }
@@ -138,6 +145,8 @@ model Equipment {
   status        String   @default("Operational")
   lastInspected DateTime @default(now())
   notes         String?
+  isDeleted     Boolean  @default(false)
+  deletedAt     DateTime?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 }

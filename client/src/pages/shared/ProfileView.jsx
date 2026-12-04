@@ -2,6 +2,13 @@ import { useState } from 'react';
 import { Eye, EyeOff, KeyRound } from 'lucide-react';
 import { useStore } from '../../services/store';
 import { Button, Card, InputField, PageHeader, StatusBadge } from '../../components/ui/Primitives';
+import {
+  firstError,
+  validateOptionalUrl,
+  validatePassword,
+  validatePersonName,
+  validatePhone,
+} from '../../utils/validators';
 
 export default function ProfileView() {
   const { currentUser, updateProfile, changePassword } = useStore();
@@ -22,29 +29,70 @@ export default function ProfileView() {
   });
   const [showPw, setShowPw] = useState(false);
   const [pwError, setPwError] = useState('');
+  const [profileError, setProfileError] = useState('');
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [savingPw, setSavingPw] = useState(false);
 
-  const handleProfileSubmit = (e) => {
+  const handleProfileSubmit = async (e) => {
     e.preventDefault();
-    updateProfile({
-      name: form.name.trim(),
-      phone: form.phone.trim(),
-      address: form.address.trim(),
-      emergencyContactName: form.emergencyContactName.trim(),
-      emergencyContactPhone: form.emergencyContactPhone.trim(),
-      specialty: form.specialty.trim(),
-      contactLink: form.contactLink.trim(),
-    });
+    setProfileError('');
+    const err = firstError(
+      validatePersonName(form.name, 'Full name'),
+      validatePhone(form.phone, 'Phone number', { required: false }),
+      currentUser?.role === 'MEMBER'
+        ? firstError(
+            validatePersonName(form.emergencyContactName, 'Emergency contact name', { required: false }),
+            validatePhone(form.emergencyContactPhone, 'Emergency contact phone', { required: false })
+          )
+        : null,
+      currentUser?.role === 'TRAINER' ? validateOptionalUrl(form.contactLink, 'Direct contact link') : null
+    );
+    if (err) {
+      setProfileError(err);
+      return;
+    }
+
+    setSavingProfile(true);
+    try {
+      const res = await updateProfile({
+        name: form.name.trim(),
+        phone: form.phone.trim(),
+        address: form.address.trim(),
+        emergencyContactName: form.emergencyContactName.trim(),
+        emergencyContactPhone: form.emergencyContactPhone.trim(),
+        specialty: form.specialty.trim(),
+        contactLink: form.contactLink.trim(),
+      });
+      if (res && !res.ok) setProfileError(res.error);
+    } finally {
+      setSavingProfile(false);
+    }
   };
+
+  const isGoogleOnly = currentUser?.authProvider === 'GOOGLE';
 
   const handlePasswordSubmit = async (e) => {
     e.preventDefault();
     setPwError('');
-    const res = await changePassword(pwForm);
-    if (!res.ok) {
-      setPwError(res.error);
+    const err = firstError(
+      validatePassword(pwForm.newPassword, 'New password'),
+      pwForm.newPassword !== pwForm.confirmPassword ? 'New password and confirmation do not match.' : null
+    );
+    if (err) {
+      setPwError(err);
       return;
     }
-    setPwForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+    setSavingPw(true);
+    try {
+      const res = await changePassword(pwForm);
+      if (!res.ok) {
+        setPwError(res.error);
+        return;
+      }
+      setPwForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+    } finally {
+      setSavingPw(false);
+    }
   };
 
   const mismatch =
@@ -90,6 +138,11 @@ export default function ProfileView() {
           {/* Personal Details Form */}
           <Card className="p-6">
             <h3 className="text-sm font-bold text-[#0A0A0A] mb-4">Personal Information</h3>
+            {profileError && (
+              <div className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-[#CC0000]">
+                {profileError}
+              </div>
+            )}
             <form onSubmit={handleProfileSubmit} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <InputField
@@ -150,7 +203,9 @@ export default function ProfileView() {
               )}
 
               <div className="flex justify-end pt-2">
-                <Button type="submit">Save Profile Changes</Button>
+                <Button type="submit" disabled={savingProfile}>
+                  {savingProfile ? 'Saving...' : 'Save Profile Changes'}
+                </Button>
               </div>
             </form>
           </Card>
@@ -160,7 +215,9 @@ export default function ProfileView() {
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2">
                 <KeyRound className="w-4 h-4 text-[#CC0000]" />
-                <h3 className="text-sm font-bold text-[#0A0A0A]">Change Password</h3>
+                <h3 className="text-sm font-bold text-[#0A0A0A]">
+                  {isGoogleOnly ? 'Set Local Password' : 'Change Password'}
+                </h3>
               </div>
               <button
                 type="button"
@@ -179,15 +236,17 @@ export default function ProfileView() {
             )}
 
             <form onSubmit={handlePasswordSubmit} className="space-y-4">
-              <InputField
-                label="Current Password"
-                id="pw-current"
-                type={showPw ? 'text' : 'password'}
-                required
-                value={pwForm.currentPassword}
-                onChange={(e) => setPwForm({ ...pwForm, currentPassword: e.target.value })}
-                placeholder="Enter current password"
-              />
+              {!isGoogleOnly && (
+                <InputField
+                  label="Current Password"
+                  id="pw-current"
+                  type={showPw ? 'text' : 'password'}
+                  required
+                  value={pwForm.currentPassword}
+                  onChange={(e) => setPwForm({ ...pwForm, currentPassword: e.target.value })}
+                  placeholder="Enter current password"
+                />
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <InputField
                   label="New Password (min. 6 characters)"
@@ -215,8 +274,8 @@ export default function ProfileView() {
               )}
 
               <div className="flex justify-end pt-2">
-                <Button type="submit" variant="dark" disabled={mismatch}>
-                  Update Password
+                <Button type="submit" variant="dark" disabled={mismatch || savingPw}>
+                  {savingPw ? 'Saving...' : isGoogleOnly ? 'Save Local Password' : 'Update Password'}
                 </Button>
               </div>
             </form>

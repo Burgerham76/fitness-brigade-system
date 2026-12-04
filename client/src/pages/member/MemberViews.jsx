@@ -1,13 +1,11 @@
 import { useEffect, useState } from 'react';
 import {
   CheckCircle2,
-  Clock,
   CreditCard,
   Dumbbell,
   ExternalLink,
   Lock,
   QrCode,
-  ShieldCheck,
   Sparkles,
   UserCheck,
 } from 'lucide-react';
@@ -15,6 +13,7 @@ import { getDaysRemaining, useStore } from '../../services/store';
 import {
   Button,
   Card,
+  ConfirmModal,
   InputField,
   Modal,
   PageHeader,
@@ -22,27 +21,35 @@ import {
   StatTile,
   StatusBadge,
 } from '../../components/ui/Primitives';
+import { firstError, validateNumberRange, validateReferenceNumber } from '../../utils/validators';
 
-const SAMPLE_WORKOUTS = {
-  'Muscle Gain': [
-    { day: 'Day 1 — Upper Push', focus: 'Chest, Shoulders, Triceps', exercises: ['Barbell Bench Press 4x8', 'Incline Dumbbell Press 3x10', 'Overhead Press 3x8', 'Cable Tricep Pushdown 3x12'] },
-    { day: 'Day 2 — Lower Body', focus: 'Quads, Hamstrings, Calves', exercises: ['Back Squat 4x6', 'Romanian Deadlift 3x10', 'Leg Press 3x12', 'Standing Calf Raise 4x15'] },
-    { day: 'Day 3 — Upper Pull', focus: 'Back, Rear Delts, Biceps', exercises: ['Lat Pulldown 4x10', 'Seated Cable Row 3x10', 'Face Pulls 3x15', 'Dumbbell Hammer Curl 3x12'] },
-  ],
-  'Fat Loss': [
-    { day: 'Day 1 — Full Body Circuit', focus: 'Compound + Conditioning', exercises: ['Goblet Squat 4x12', 'Push-ups 4x15', 'Kettlebell Swings 4x20', 'Treadmill Incline Walk 20 min'] },
-    { day: 'Day 2 — Upper + Core', focus: 'Metabolic Resistance', exercises: ['Dumbbell Row 3x12', 'Overhead Press 3x12', 'Plank Hold 3x45s', 'Rowing Ergometer 15 min'] },
-    { day: 'Day 3 — Lower + HIIT', focus: 'Legs + Interval Cardio', exercises: ['Walking Lunges 3x20', 'Leg Curl 3x12', 'StairMaster Intervals 15 min', 'Dead Bug 3x12'] },
-  ],
-  'General Fitness': [
-    { day: 'Day 1 — Foundation Push/Legs', focus: 'Strength & Mobility', exercises: ['Squat 3x10', 'Dumbbell Bench Press 3x10', 'Plank 3x40s', '15 min Brisk Cardio'] },
-    { day: 'Day 2 — Foundation Pull/Core', focus: 'Posture & Endurance', exercises: ['Cable Row 3x12', 'Lat Pulldown 3x12', 'Farmer Carry 3x40m', '15 min Cycling'] },
-  ],
-};
+function normalizeWorkoutPayload(planJson) {
+  if (!planJson) return null;
+  if (Array.isArray(planJson)) {
+    return {
+      source: 'legacy',
+      days: planJson.map((d) => ({
+        day: d.day,
+        focus: d.focus,
+        exercises: (d.exercises || []).map((ex) =>
+          typeof ex === 'string' ? { name: ex, setsReps: '', equipmentUsed: '', cue: '' } : ex
+        ),
+      })),
+      operationalEquipmentUsed: [],
+      excludedEquipment: [],
+      citations: [],
+    };
+  }
+  return planJson;
+}
 
 export default function MemberViews({ activeTab, setActiveTab }) {
-  const { state, currentUser, selfCheckin, submitPayment, requestEnrollment, generateWorkout } = useStore();
+  const { state, currentUser, selfCheckin, submitPayment, requestEnrollment, generateWorkout, deleteWorkout } = useStore();
   const [passModal, setPassModal] = useState(null);
+  const [checkingIn, setCheckingIn] = useState(false);
+  const [paying, setPaying] = useState(false);
+  const [confirmWorkoutId, setConfirmWorkoutId] = useState(null);
+  const [deletingWorkout, setDeletingWorkout] = useState(false);
 
   // Payment form state
   const [payPlan, setPayPlan] = useState(currentUser?.plan || 'Monthly');
@@ -50,6 +57,8 @@ export default function MemberViews({ activeTab, setActiveTab }) {
   const [refNumber, setRefNumber] = useState('');
   const [receiptUrl, setReceiptUrl] = useState('');
   const [receiptFile, setReceiptFile] = useState(null);
+  const [payError, setPayError] = useState('');
+  const [workoutError, setWorkoutError] = useState('');
 
   // Coaching request modal
   const [selectedTrainer, setSelectedTrainer] = useState(null);
@@ -62,7 +71,8 @@ export default function MemberViews({ activeTab, setActiveTab }) {
   const [weightKg, setWeightKg] = useState(() => (latestWorkout ? String(latestWorkout.weightKg) : '70'));
   const [goal, setGoal] = useState(() => latestWorkout?.goal || 'Muscle Gain');
   const [daysPerWeek, setDaysPerWeek] = useState(() => (latestWorkout ? String(latestWorkout.daysPerWeek) : '3'));
-  const [generatedPlan, setGeneratedPlan] = useState(() => latestWorkout?.planJson || null);
+  const [generatedPlan, setGeneratedPlan] = useState(() => normalizeWorkoutPayload(latestWorkout?.planJson));
+  const [isGenerating, setIsGenerating] = useState(false);
 
   useEffect(() => {
     if (latestWorkout) {
@@ -70,7 +80,7 @@ export default function MemberViews({ activeTab, setActiveTab }) {
       setWeightKg(String(latestWorkout.weightKg));
       setGoal(latestWorkout.goal);
       setDaysPerWeek(String(latestWorkout.daysPerWeek));
-      setGeneratedPlan(latestWorkout.planJson);
+      setGeneratedPlan(normalizeWorkoutPayload(latestWorkout.planJson));
     }
   }, [latestWorkout?.id]);
 
@@ -111,8 +121,13 @@ export default function MemberViews({ activeTab, setActiveTab }) {
   // 1. DASHBOARD & SELF CHECK-IN
   if (activeTab === 'dashboard') {
     const handleCheckin = async () => {
-      const rec = await selfCheckin();
-      if (rec) setPassModal(rec);
+      setCheckingIn(true);
+      try {
+        const rec = await selfCheckin();
+        if (rec) setPassModal(rec);
+      } finally {
+        setCheckingIn(false);
+      }
     };
 
     return (
@@ -122,9 +137,9 @@ export default function MemberViews({ activeTab, setActiveTab }) {
           subtitle="Manage your active membership, check in at the front desk, and track your visits."
           action={
             isActive ? (
-              <Button size="lg" onClick={handleCheckin}>
+              <Button size="lg" onClick={handleCheckin} disabled={checkingIn}>
                 <QrCode className="w-4 h-4" />
-                <span>Self Check-in (Show Pass)</span>
+                <span>{checkingIn ? 'Checking In...' : 'Self Check-in (Show Pass)'}</span>
               </Button>
             ) : (
               <Button size="lg" onClick={() => setActiveTab('payments')}>
@@ -300,18 +315,29 @@ export default function MemberViews({ activeTab, setActiveTab }) {
 
     const handlePaySubmit = async (e) => {
       e.preventDefault();
-      if (!refNumber.trim()) return;
-      await submitPayment({
-        plan: payPlan,
-        amount: selectedAmount,
-        method: payMethod,
-        referenceNumber: refNumber,
-        receiptFile,
-        receiptUrl: receiptUrl.trim(),
-      });
-      setRefNumber('');
-      setReceiptUrl('');
-      setReceiptFile(null);
+      setPayError('');
+      const err = validateReferenceNumber(refNumber);
+      if (err) {
+        setPayError(err);
+        return;
+      }
+      setPaying(true);
+      try {
+        const created = await submitPayment({
+          plan: payPlan,
+          amount: selectedAmount,
+          method: payMethod,
+          referenceNumber: refNumber.trim(),
+          receiptFile,
+          receiptUrl: receiptUrl.trim(),
+        });
+        if (!created) return;
+        setRefNumber('');
+        setReceiptUrl('');
+        setReceiptFile(null);
+      } finally {
+        setPaying(false);
+      }
     };
 
     return (
@@ -361,6 +387,11 @@ export default function MemberViews({ activeTab, setActiveTab }) {
             </p>
 
             <form onSubmit={handlePaySubmit} className="mt-5 space-y-4">
+              {payError && (
+                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-[#CC0000]">
+                  {payError}
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <SelectField label="Select Plan" id="pay-plan" value={payPlan} onChange={(e) => setPayPlan(e.target.value)}>
                   <option value="Monthly">Monthly — ₱{settings.monthlyFee.toLocaleString()}</option>
@@ -415,8 +446,8 @@ export default function MemberViews({ activeTab, setActiveTab }) {
                 )}
               </div>
 
-              <Button type="submit" size="lg" className="w-full sm:w-auto">
-                Submit for Verification
+              <Button type="submit" size="lg" className="w-full sm:w-auto" disabled={paying}>
+                {paying ? 'Submitting...' : 'Submit for Verification'}
               </Button>
             </form>
           </Card>
@@ -633,21 +664,40 @@ export default function MemberViews({ activeTab, setActiveTab }) {
 
   const handleGenerate = async (e) => {
     e.preventDefault();
-    const plan = await generateWorkout({ heightCm, weightKg, goal, daysPerWeek });
-    if (plan) setGeneratedPlan(plan);
-    else setGeneratedPlan(SAMPLE_WORKOUTS[goal] || SAMPLE_WORKOUTS['General Fitness']);
+    setWorkoutError('');
+    const err = firstError(
+      validateNumberRange(heightCm, 'Height (cm)', { min: 100, max: 250 }),
+      validateNumberRange(weightKg, 'Weight (kg)', { min: 25, max: 300 }),
+      validateNumberRange(daysPerWeek, 'Days per week', { min: 2, max: 5, integer: true })
+    );
+    if (err) {
+      setWorkoutError(err);
+      return;
+    }
+    setIsGenerating(true);
+    try {
+      const plan = await generateWorkout({ heightCm, weightKg, goal, daysPerWeek });
+      if (plan) setGeneratedPlan(normalizeWorkoutPayload(plan));
+    } finally {
+      setIsGenerating(false);
+    }
   };
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="AI Workout Planner"
-        subtitle="Personalized weekly training split based on your BMI, goal, and availability."
+        subtitle="Gemini AI training split grounded in exercise science literature and live operational gym equipment."
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <Card className="p-6">
+        <Card className="p-6 h-fit">
           <form onSubmit={handleGenerate} className="space-y-4">
+            {workoutError && (
+              <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-[#CC0000]">
+                {workoutError}
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-3">
               <InputField
                 label="Height (cm)"
@@ -683,44 +733,186 @@ export default function MemberViews({ activeTab, setActiveTab }) {
               <option value="5">5 Days / Week</option>
             </SelectField>
 
-            <Button type="submit" className="w-full" size="lg">
+            <Button type="submit" className="w-full" size="lg" disabled={isGenerating}>
               <Sparkles className="w-4 h-4" />
-              <span>Generate Program</span>
+              <span>{isGenerating ? 'Generating AI Split...' : 'Generate Program'}</span>
             </Button>
           </form>
+
+          {(state.workouts || []).length > 0 && (
+            <div className="mt-6 pt-5 border-t border-zinc-100 space-y-2">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+                Saved Program History
+              </p>
+              <div className="space-y-1.5 max-h-52 overflow-y-auto">
+                {state.workouts.map((w) => (
+                  <div
+                    key={w.id}
+                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-zinc-50 border border-zinc-200 text-xs"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHeightCm(String(w.heightCm));
+                        setWeightKg(String(w.weightKg));
+                        setGoal(w.goal);
+                        setDaysPerWeek(String(w.daysPerWeek));
+                        setGeneratedPlan(normalizeWorkoutPayload(w.planJson));
+                      }}
+                      className="text-left min-w-0 flex-1 cursor-pointer hover:text-[#CC0000]"
+                    >
+                      <p className="font-semibold text-[#0A0A0A] truncate">
+                        {w.goal} · {w.daysPerWeek}d/wk
+                      </p>
+                      <p className="text-[11px] text-zinc-500 font-mono-num">
+                        BMI {w.bmi} · {new Date(w.createdAt).toLocaleDateString()}
+                      </p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmWorkoutId(w.id)}
+                      className="text-[11px] font-semibold text-zinc-400 hover:text-[#CC0000] cursor-pointer px-1.5 py-1"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </Card>
 
         <div className="lg:col-span-2 space-y-4">
-          {!generatedPlan ? (
+          {!generatedPlan?.days?.length ? (
             <Card className="p-10 text-center">
               <Dumbbell className="w-8 h-8 text-zinc-300 mx-auto" />
               <h3 className="mt-3 text-sm font-bold text-[#0A0A0A]">No program generated yet</h3>
               <p className="mt-1 text-xs text-zinc-500">
-                Enter your metrics and goal on the left to preview your weekly split.
+                Enter your metrics and goal on the left to generate a split matched to operational gym equipment.
               </p>
             </Card>
           ) : (
-            generatedPlan.map((block) => (
-              <Card key={block.day} className="p-5">
-                <div className="flex items-center justify-between pb-3 border-b border-zinc-100">
-                  <h4 className="text-sm font-bold text-[#0A0A0A]">{block.day}</h4>
-                  <span className="text-xs font-medium text-zinc-500">{block.focus}</span>
-                </div>
-                <ul className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {block.exercises.map((ex) => (
-                    <li
-                      key={ex}
-                      className="px-3 py-2 rounded-lg bg-zinc-50 border border-zinc-200 text-xs font-medium text-[#0A0A0A]"
-                    >
-                      {ex}
-                    </li>
-                  ))}
-                </ul>
-              </Card>
-            ))
+            <>
+              {(generatedPlan.rationale ||
+                generatedPlan.operationalEquipmentUsed?.length > 0 ||
+                generatedPlan.excludedEquipment?.length > 0) && (
+                <Card className="p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-[#0A0A0A] text-white">
+                      <Sparkles className="w-3 h-3 text-[#CC0000]" />
+                      {generatedPlan.source === 'gemini-rag'
+                        ? `Gemini AI · Literature & Equipment RAG (${generatedPlan.modelUsed || 'gemini-4-hydrogen'})`
+                        : 'Equipment-Grounded RAG Plan'}
+                    </span>
+                    {generatedPlan.bmiCategory && (
+                      <span className="text-xs font-medium text-zinc-500">
+                        BMI Category: <strong className="text-[#0A0A0A]">{generatedPlan.bmiCategory}</strong>
+                      </span>
+                    )}
+                  </div>
+
+                  {generatedPlan.rationale && (
+                    <p className="text-xs text-zinc-600 leading-relaxed">{generatedPlan.rationale}</p>
+                  )}
+
+                  {generatedPlan.operationalEquipmentUsed?.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      <span className="text-[11px] font-semibold text-zinc-500 mr-1">Available Equipment Used:</span>
+                      {generatedPlan.operationalEquipmentUsed.map((eq) => (
+                        <span
+                          key={eq}
+                          className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-medium"
+                        >
+                          {eq}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {generatedPlan.excludedEquipment?.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-semibold text-zinc-500 mr-1">Excluded (Unavailable):</span>
+                      {generatedPlan.excludedEquipment.map((eq) => (
+                        <span
+                          key={eq}
+                          className="px-2 py-0.5 rounded bg-red-50 border border-red-200 text-[#CC0000] text-[11px] font-medium"
+                        >
+                          {eq}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </Card>
+              )}
+
+              {generatedPlan.days.map((block) => (
+                <Card key={block.day} className="p-5">
+                  <div className="flex items-center justify-between pb-3 border-b border-zinc-100">
+                    <h4 className="text-sm font-bold text-[#0A0A0A]">{block.day}</h4>
+                    <span className="text-xs font-medium text-zinc-500">{block.focus}</span>
+                  </div>
+                  <ul className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {(block.exercises || []).map((ex, idx) => (
+                      <li
+                        key={`${ex.name}-${idx}`}
+                        className="p-3 rounded-lg bg-zinc-50 border border-zinc-200 space-y-1"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="text-xs font-bold text-[#0A0A0A]">{ex.name}</span>
+                          {ex.setsReps && (
+                            <span className="text-[11px] font-mono-num font-semibold text-[#CC0000] shrink-0">
+                              {ex.setsReps}
+                            </span>
+                          )}
+                        </div>
+                        {ex.equipmentUsed && (
+                          <p className="text-[11px] font-medium text-zinc-500">Equipment: {ex.equipmentUsed}</p>
+                        )}
+                        {ex.cue && <p className="text-[11px] text-zinc-500 leading-snug">{ex.cue}</p>}
+                      </li>
+                    ))}
+                  </ul>
+                </Card>
+              ))}
+
+              {generatedPlan.citations?.length > 0 && (
+                <Card className="p-4 bg-zinc-50">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 mb-2">
+                    Evidence-Based Literature Citations (RAG)
+                  </p>
+                  <ul className="space-y-1 text-xs text-zinc-600">
+                    {generatedPlan.citations.map((c) => (
+                      <li key={c.id}>
+                        <span className="font-semibold text-[#0A0A0A]">[{c.id}]</span> {c.title} —{' '}
+                        <span className="text-zinc-500">{c.source}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </Card>
+              )}
+            </>
           )}
         </div>
       </div>
+
+      <ConfirmModal
+        open={!!confirmWorkoutId}
+        onClose={() => setConfirmWorkoutId(null)}
+        loading={deletingWorkout}
+        onConfirm={async () => {
+          if (!confirmWorkoutId) return;
+          setDeletingWorkout(true);
+          try {
+            await deleteWorkout(confirmWorkoutId);
+            setConfirmWorkoutId(null);
+          } finally {
+            setDeletingWorkout(false);
+          }
+        }}
+        title="Delete Saved Workout"
+        message="Permanently delete this saved workout program from your history?"
+        confirmLabel="Delete Program"
+      />
     </div>
   );
 }

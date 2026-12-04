@@ -1,11 +1,12 @@
 import { Router } from 'express';
 import prisma from '../config/prisma.js';
 import { requireActiveMember, requireRole, verifyToken } from '../middleware/auth.js';
+import { validatePersonName } from '../utils/validators.js';
 
 const router = Router();
 
 // GET /api/attendance
-router.get('/', verifyToken, async (req, res) => {
+router.get('/', verifyToken, requireRole('MEMBER', 'STAFF', 'ADMIN', 'OWNER'), async (req, res) => {
   try {
     const where = req.user.role === 'MEMBER' ? { userId: req.user.id } : {};
     const attendance = await prisma.attendance.findMany({
@@ -43,8 +44,9 @@ router.post('/self-checkin', verifyToken, requireRole('MEMBER'), requireActiveMe
 router.post('/walkin', verifyToken, requireRole('STAFF', 'ADMIN'), async (req, res) => {
   try {
     const { guestName } = req.body;
-    if (!guestName?.trim()) {
-      return res.status(400).json({ error: 'Guest name is required.' });
+    const nameError = validatePersonName(guestName, 'Guest name');
+    if (nameError) {
+      return res.status(400).json({ error: nameError });
     }
     const settings = await prisma.systemSetting.findUnique({ where: { id: 1 } });
     const fee = settings?.dayPassFee ?? 200;
