@@ -109,6 +109,7 @@ export function Modal({ open, onClose, title, subtitle, children, maxWidth = 'ma
             {subtitle && <p className="text-xs text-zinc-500 mt-0.5">{subtitle}</p>}
           </div>
           <button
+            type="button"
             onClick={onClose}
             className="p-1.5 rounded-lg text-zinc-400 hover:text-[#0A0A0A] hover:bg-zinc-100 transition cursor-pointer"
             aria-label="Close modal"
