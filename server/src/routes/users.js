@@ -70,16 +70,6 @@ router.post('/members', verifyToken, requireRole('STAFF', 'ADMIN'), async (req, 
     if (validationError) {
       return res.status(400).json({ error: validationError });
     }
-    if (req.params.id === req.user.id && status === 'INACTIVE') {
-      return res.status(400).json({ error: 'You cannot deactivate your own admin account.' });
-    }
-    if (req.params.id === req.user.id && role && role !== 'ADMIN') {
-      return res.status(400).json({ error: 'You cannot change your own admin role.' });
-    }
-    const target = await prisma.user.findUnique({ where: { id: req.params.id } });
-    if (!target || target.isDeleted || target.role === 'MEMBER') {
-      return res.status(404).json({ error: 'Personnel account not found.' });
-    }
     const normalizedEmail = email.trim().toLowerCase();
     const exists = await prisma.user.findUnique({ where: { email: normalizedEmail } });
     if (exists && !exists.isDeleted) {
@@ -224,16 +214,6 @@ router.post('/personnel', verifyToken, requireRole('ADMIN'), async (req, res) =>
     );
     if (validationError) {
       return res.status(400).json({ error: validationError });
-    }
-    if (req.params.id === req.user.id && status === 'INACTIVE') {
-      return res.status(400).json({ error: 'You cannot deactivate your own admin account.' });
-    }
-    if (req.params.id === req.user.id && role && role !== 'ADMIN') {
-      return res.status(400).json({ error: 'You cannot change your own admin role.' });
-    }
-    const target = await prisma.user.findUnique({ where: { id: req.params.id } });
-    if (!target || target.isDeleted || target.role === 'MEMBER') {
-      return res.status(404).json({ error: 'Personnel account not found.' });
     }
     const normalizedEmail = email.trim().toLowerCase();
     const exists = await prisma.user.findUnique({ where: { email: normalizedEmail } });

@@ -1,7 +1,6 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch, getToken, setToken } from './api';
-
-const StoreContext = createContext(null);
+import { StoreContext } from './useStore';
 
 const DEFAULT_SETTINGS = {
   monthlyFee: 1500,
@@ -16,14 +15,6 @@ const DEFAULT_SETTINGS = {
   promoDiscountPercent: 20,
   promoBannerUrl: '',
 };
-
-export function getDaysRemaining(dateStr) {
-  if (!dateStr) return 0;
-  const end = new Date(dateStr + 'T23:59:59');
-  const now = new Date();
-  const diff = Math.ceil((end - now) / (1000 * 60 * 60 * 24));
-  return Math.max(0, diff);
-}
 
 export function StoreProvider({ children }) {
   const [currentUser, setCurrentUser] = useState(null);
@@ -288,11 +279,6 @@ export function StoreProvider({ children }) {
     } catch (err) {
       return { ok: false, error: err.message };
     }
-  };
-
-  const switchDemoUser = async (email) => {
-    const res = await login(email, 'password');
-    if (!res.ok) showToast(res.error, 'error');
   };
 
   const registerMember = async (payload) => {
@@ -745,7 +731,6 @@ export function StoreProvider({ children }) {
         loginWithGoogle,
         requestPasswordReset,
         confirmPasswordReset,
-        switchDemoUser,
         registerMember,
         logout,
         markAllNotificationsRead,
@@ -784,10 +769,4 @@ export function StoreProvider({ children }) {
       {children}
     </StoreContext.Provider>
   );
-}
-
-export function useStore() {
-  const ctx = useContext(StoreContext);
-  if (!ctx) throw new Error('useStore must be used inside StoreProvider');
-  return ctx;
 }

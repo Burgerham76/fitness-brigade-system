@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Pencil, Plus, RotateCcw, Search, Trash2, UserPlus } from 'lucide-react';
-import { useStore } from '../../services/store';
+import { useStore } from '../../services/useStore';
 import {
   Button,
   Card,

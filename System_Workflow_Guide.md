@@ -10,10 +10,11 @@ The system is divided into five (5) distinct roles, each with a tailored portal 
 
 ### 👤 Member (The Gym Goer)
 **Goal:** Manage their subscription, access the facility, and enroll in coaching.
+* **Authentication & Password Recovery:** Members can register with email/password, sign in with **Continue with Google** (Google OAuth 2.0), or recover access via **Forgot password?** (6-digit email verification code valid for 15 minutes via Nodemailer/Gmail SMTP).
 * **Dashboard (Restricted vs Active):** New members start as `PENDING`. They cannot check-in, use the AI Workout, or enroll with trainers until they pay. Once `ACTIVE`, the dashboard unlocks.
-* **Payments:** Can view active promo pricing, select Monthly/Yearly plans, scan the gym's GCash/Maya QR code, and upload payment receipts. They can also view a historical ledger of all their past payment submissions.
+* **Payments:** Can view active promo pricing, select Monthly/Yearly plans, scan the gym's GCash/Maya QR code, and upload payment receipts. Receive email confirmations when verified or rejected, and can view a historical ledger of all their past payment submissions.
 * **Self Check-in:** Once active, they have a "Digital Member Pass" on their phone. Tapping it logs their attendance automatically in the system—they just show the pulsing green screen to the front desk.
-* **AI Workout Program:** Fills out a biometric assessment (Age, Weight, Height, BMI) and sets preferences (Training days, duration, goals) to receive a tailored routine.
+* **Gemini AI Workout Program (RAG):** Fills out body metrics (`Height`, `Weight`, auto-calculated `BMI`) and training preferences (`Goal`, `Days/Week`). The backend combines curated exercise-science literature (`ACSM`, `NSCA`, `Schoenfeld`) with live operational gym equipment from the database—automatically excluding machines marked `Maintenance Required` or `Out of Order`—and saves splits to history (which members can delete cleanly).
 * **Trainer Enrollment:** Can browse the directory of available coaches, check their schedules, and request personal training.
 
 ### 🎧 Staff (The Front Desk)
@@ -32,20 +33,21 @@ The system is divided into five (5) distinct roles, each with a tailored portal 
 * **Direct Messaging:** Trainers configure a preferred chat link (Telegram, WhatsApp, Messenger, etc.) in their Profile Settings. Accepted clients use this link to chat with them directly.
 
 ### 🛠️ System Admin (The IT / Technical Manager)
-**Goal:** Configure system-wide settings, manage equipment, and handle employee credentials.
-* **Gym Equipment (CRUD):** Maintains the inventory of machines and weights. Can add new equipment, filter by category, and update operational status (e.g., *Operational*, *Maintenance Required*, *Out of Order*).
+**Goal:** Configure system-wide settings, manage equipment, supervise operations, and handle employee credentials.
+* **Operational Supervision:** Has full supervisory access to Front-Desk tabs (`Attendance`, `Payments`, `Members` with expiry dates and Archive/Restore views, and `Trainer Schedules` + Member-Trainer Assignments) as well as Executive `Reports & Analytics`.
+* **Gym Equipment (Archive & Restore):** Maintains the inventory of machines and weights. Can add new equipment, filter by category, update operational status (`Operational`, `Maintenance Required`, `Out of Order`), archive retired machines (`isDeleted: true`), and restore archived items.
 * **System Settings & Pricing:** Configures the master data for the gym:
   * Monthly / Yearly / Day Pass prices.
   * GCash & Maya receiver names and mobile numbers.
   * Uploading the payment QR code image.
   * Editing the Member Dashboard's Promotional Banner (Title, Description, and Image).
-* **Staff Accounts (CRUD):** Creates, edits, and suspends accounts for Front-Desk Staff and Trainers.
+* **Staff Accounts (Archive & Restore):** Creates, edits, suspends (`INACTIVE`), archives (`isDeleted: true`), and restores accounts for Front-Desk Staff and Trainers (with temporary credentials emailed automatically on creation). Self-deletion/deactivation is blocked.
 
 ### 👔 Owner (The Executive)
-**Goal:** Monitor financial health, business growth, and facility analytics without operational clutter.
+**Goal:** Monitor financial health, equipment readiness, business growth, and facility analytics without operational clutter.
 * **Executive Dashboard:** High-level overview of Gross Revenue, Active Members, Attendance Rate, and Walk-in collections.
-* **Revenue & Financials:** Detailed ledger splitting Online Subscriptions vs Walk-in revenue. Can toggle between Monthly and Yearly views, and export data to CSV.
-* **Reports & Analytics:** Visual charts tracking 12-month Member Registrations, Peak Attendance Days (Mon-Sun), and a Trainer Popularity Leaderboard.
+* **Revenue & Financials:** Detailed ledger splitting Online Subscriptions (`Reference #`, date, verifier) vs Walk-in revenue, plus an **Export CSV** download button.
+* **Gym Equipment & Analytics:** Can inspect facility equipment condition and view charts tracking Attendance by Entry Method and Trainer Utilization.
 
 ---
 
@@ -117,10 +119,18 @@ sequenceDiagram
 
 ---
 
-## 3. Data Integrity & Soft Deletion
-To maintain accurate historical records (like past payments and attendance), **the system does not permanently delete users**. 
-When Staff or Admin clicks "Delete" on a Member or Employee, the system performs a **"Soft Delete"** (`isDeleted: true`). 
-* The user loses login access immediately.
-* They disappear from active rosters.
-* However, all their historical financial contributions and attendance logs remain intact for the Owner's financial reports.
+## 3. Data Integrity, Security & 3-Tier Delete Architecture
+To balance audit compliance with clean user management, the platform enforces three delete policies alongside input validation, RBAC middleware, and rate limiting:
+
+1. **Soft Delete + Archive/Restore (`User`, `Equipment`, `CoachingEnrollment`):**
+   * Deleting a Member, Personnel account, or Equipment sets `isDeleted: true` and `deletedAt` instead of issuing SQL `DELETE`, blocking login immediately and removing them from active rosters while preserving financial and attendance history. Admins can toggle **Show Archived** and **Restore** them anytime.
+   * Reassigning or unassigning a Trainer archives the prior `CoachingEnrollment` (`isDeleted: true`, `endedAt`) so coaching history stays auditable.
+2. **Immutable Ledgers (No Delete):**
+   * `Payment` and `Attendance` records cannot be deleted through any endpoint so the Owner's financial and facility logs remain tamper-resistant.
+3. **Safe Hard Delete (`WorkoutProgram`):**
+   * Members can permanently delete old saved AI workout programs (`DELETE /api/workouts/:id`) with a confirmation modal, keeping their planner uncluttered without affecting ledger data.
+4. **Confirmation Modals & Validation:**
+   * All destructive/high-impact actions (Archive/Restore, Payment Verify/Reject, Accept/Decline Coaching, Unassign Trainer, Delete Workout) require explicit `<ConfirmModal />` confirmation.
+   * Strict format & numeric range checks reject invalid names (`"123!@#"`), invalid phones (`"abcdef"`), and out-of-range biometric inputs on both client and server (`400 Bad Request`).
+   * Rate limiters protect authentication endpoints and Gemini AI generation routes from abuse.
 

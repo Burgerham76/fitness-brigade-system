@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Check, Eye, Pencil, Plus, Search, Trash2, UserCheck, X } from 'lucide-react';
-import { getDaysRemaining, useStore } from '../../services/store';
+import { useStore } from '../../services/useStore';
+import { getDaysRemaining, getTodayIsoDate } from '../../utils/dates';
 import {
   Button,
   Card,
@@ -76,7 +77,7 @@ export default function StaffViews({ activeTab, setActiveTab }) {
   const members = state.users.filter((u) => !u.isDeleted && u.role === 'MEMBER');
   const activeMembers = members.filter((m) => m.status === 'ACTIVE');
   const pendingPayments = state.payments.filter((p) => p.status === 'PENDING');
-  const todayStr = new Date().toISOString().split('T')[0];
+  const [todayStr] = useState(getTodayIsoDate);
   const todayCheckins = state.attendance.filter((a) => a.timestamp.startsWith(todayStr));
 
   // 1. FRONT DESK OVERVIEW

@@ -18,19 +18,10 @@ import {
   Bell,
   UserCog,
 } from 'lucide-react';
-import { useStore } from '../../services/store';
-
-const DEMO_ACCOUNTS = [
-  { label: 'Member (Active)', email: 'member@gym.com' },
-  { label: 'Member (Pending)', email: 'pending@gym.com' },
-  { label: 'Staff', email: 'staff@gym.com' },
-  { label: 'Trainer', email: 'trainer@gym.com' },
-  { label: 'Admin', email: 'admin@gym.com' },
-  { label: 'Owner', email: 'owner@gym.com' },
-];
+import { useStore } from '../../services/useStore';
 
 export default function AppShell({ activeTab, setActiveTab, children }) {
-  const { state, currentUser, logout, switchDemoUser, refreshData, markAllNotificationsRead } = useStore();
+  const { state, currentUser, logout, refreshData, markAllNotificationsRead } = useStore();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
 
@@ -149,30 +140,14 @@ export default function AppShell({ activeTab, setActiveTab, children }) {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F6F6F7]">
-      {/* Top Bar with Demo Switcher + Notifications */}
+      {/* Slim Top Utility Bar + Notifications */}
       <div className="bg-[#0A0A0A] text-zinc-300 border-b border-zinc-800 px-4 py-2 text-xs">
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 mr-1">
-              Demo:
+        <div className="max-w-7xl mx-auto flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+            <span className="text-[11px] font-semibold tracking-wide text-zinc-200">
+              Fitness Brigade · {currentUser?.role} Portal
             </span>
-            {DEMO_ACCOUNTS.map((acc) => {
-              const active = currentUser?.email === acc.email;
-              return (
-                <button
-                  key={acc.email}
-                  onClick={() => {
-                    switchDemoUser(acc.email);
-                    setActiveTab('dashboard');
-                  }}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer ${
-                    active ? 'bg-[#CC0000] text-white' : 'bg-zinc-900 text-zinc-300 hover:bg-zinc-800 hover:text-white'
-                  }`}
-                >
-                  {acc.label}
-                </button>
-              );
-            })}
           </div>
           <div className="flex items-center gap-3 relative">
             <button

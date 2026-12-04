@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Check, Pencil, X } from 'lucide-react';
-import { useStore } from '../../services/store';
+import { useStore } from '../../services/useStore';
 import { Button, Card, ConfirmModal, InputField, Modal, PageHeader, StatTile, StatusBadge } from '../../components/ui/Primitives';
 import TrainerSchedulesMatrix from '../shared/TrainerSchedulesMatrix';
 

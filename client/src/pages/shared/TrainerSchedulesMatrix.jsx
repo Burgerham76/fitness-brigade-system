@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Check } from 'lucide-react';
-import { useStore } from '../../services/store';
+import { useStore } from '../../services/useStore';
 import { Button, Card, PageHeader } from '../../components/ui/Primitives';
 
 const DAYS = [
@@ -15,17 +15,16 @@ const DAYS = [
 
 const HOURS = ['6AM', '7AM', '8AM', '9AM', '10AM', '11AM', '12PM', '1PM', '2PM', '3PM', '4PM', '5PM', '6PM', '7PM', '8PM'];
 
-export default function TrainerSchedulesMatrix({ fixedTrainerId = null }) {
-  const { state, saveTrainerSchedule } = useStore();
-  const trainers = state.users.filter((u) => !u.isDeleted && u.role === 'TRAINER');
-
-  const [selectedId, setSelectedId] = useState(fixedTrainerId || trainers[0]?.id || '');
-  const activeTrainer = trainers.find((t) => t.id === selectedId) || trainers[0];
-  const [draft, setDraft] = useState(() => state.trainerSchedules[selectedId] || {});
-
-  useEffect(() => {
-    setDraft(state.trainerSchedules[selectedId] || {});
-  }, [selectedId, state.trainerSchedules]);
+function ScheduleMatrixCard({
+  activeTrainer,
+  trainers,
+  fixedTrainerId,
+  selectedId,
+  onSelectTrainer,
+  initialSchedule,
+  onSave,
+}) {
+  const [draft, setDraft] = useState(() => initialSchedule || {});
 
   const toggleSlot = (dayKey, hour) => {
     setDraft((prev) => {
@@ -38,11 +37,6 @@ export default function TrainerSchedulesMatrix({ fixedTrainerId = null }) {
     });
   };
 
-  const handleSave = () => {
-    if (!activeTrainer) return;
-    saveTrainerSchedule(activeTrainer.id, draft);
-  };
-
   return (
     <div className="space-y-6">
       <PageHeader
@@ -53,7 +47,7 @@ export default function TrainerSchedulesMatrix({ fixedTrainerId = null }) {
             : 'Interactive weekly timetable matrix. Staff and Admin can adjust availability on a trainer’s behalf.'
         }
         action={
-          <Button onClick={handleSave}>
+          <Button onClick={() => activeTrainer && onSave(activeTrainer.id, draft)}>
             <Check className="w-4 h-4" />
             <span>Save {activeTrainer?.name?.split(' ').slice(-1)[0] || 'Trainer'}'s Schedule</span>
           </Button>
@@ -70,7 +64,7 @@ export default function TrainerSchedulesMatrix({ fixedTrainerId = null }) {
               <select
                 id="select-trainer-sched"
                 value={selectedId}
-                onChange={(e) => setSelectedId(e.target.value)}
+                onChange={(e) => onSelectTrainer(e.target.value)}
                 className="h-9 px-3 text-sm font-medium bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-[#0A0A0A]"
               >
                 {trainers.map((t) => (
@@ -142,5 +136,28 @@ export default function TrainerSchedulesMatrix({ fixedTrainerId = null }) {
         </div>
       </Card>
     </div>
+  );
+}
+
+export default function TrainerSchedulesMatrix({ fixedTrainerId = null }) {
+  const { state, saveTrainerSchedule } = useStore();
+  const trainers = state.users.filter((u) => !u.isDeleted && u.role === 'TRAINER');
+
+  const [selectedId, setSelectedId] = useState(fixedTrainerId || trainers[0]?.id || '');
+  const activeTrainer = trainers.find((t) => t.id === selectedId) || trainers[0];
+  const effectiveTrainerId = activeTrainer?.id || selectedId || '';
+  const savedSchedule = state.trainerSchedules[effectiveTrainerId] || {};
+
+  return (
+    <ScheduleMatrixCard
+      key={`${effectiveTrainerId}:${JSON.stringify(savedSchedule)}`}
+      activeTrainer={activeTrainer}
+      trainers={trainers}
+      fixedTrainerId={fixedTrainerId}
+      selectedId={effectiveTrainerId}
+      onSelectTrainer={setSelectedId}
+      initialSchedule={savedSchedule}
+      onSave={saveTrainerSchedule}
+    />
   );
 }

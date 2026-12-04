@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   CheckCircle2,
   CreditCard,
@@ -9,7 +9,8 @@ import {
   Sparkles,
   UserCheck,
 } from 'lucide-react';
-import { getDaysRemaining, useStore } from '../../services/store';
+import { useStore } from '../../services/useStore';
+import { getDaysRemaining } from '../../utils/dates';
 import {
   Button,
   Card,
@@ -48,8 +49,6 @@ export default function MemberViews({ activeTab, setActiveTab }) {
   const [passModal, setPassModal] = useState(null);
   const [checkingIn, setCheckingIn] = useState(false);
   const [paying, setPaying] = useState(false);
-  const [confirmWorkoutId, setConfirmWorkoutId] = useState(null);
-  const [deletingWorkout, setDeletingWorkout] = useState(false);
 
   // Payment form state
   const [payPlan, setPayPlan] = useState(currentUser?.plan || 'Monthly');
@@ -58,31 +57,13 @@ export default function MemberViews({ activeTab, setActiveTab }) {
   const [receiptUrl, setReceiptUrl] = useState('');
   const [receiptFile, setReceiptFile] = useState(null);
   const [payError, setPayError] = useState('');
-  const [workoutError, setWorkoutError] = useState('');
 
   // Coaching request modal
   const [selectedTrainer, setSelectedTrainer] = useState(null);
   const [coachSlot, setCoachSlot] = useState('');
   const [coachNotes, setCoachNotes] = useState('');
 
-  // AI Workout UI state (hydrated from latest saved program in PostgreSQL)
   const latestWorkout = state.workouts?.[0];
-  const [heightCm, setHeightCm] = useState(() => (latestWorkout ? String(latestWorkout.heightCm) : '170'));
-  const [weightKg, setWeightKg] = useState(() => (latestWorkout ? String(latestWorkout.weightKg) : '70'));
-  const [goal, setGoal] = useState(() => latestWorkout?.goal || 'Muscle Gain');
-  const [daysPerWeek, setDaysPerWeek] = useState(() => (latestWorkout ? String(latestWorkout.daysPerWeek) : '3'));
-  const [generatedPlan, setGeneratedPlan] = useState(() => normalizeWorkoutPayload(latestWorkout?.planJson));
-  const [isGenerating, setIsGenerating] = useState(false);
-
-  useEffect(() => {
-    if (latestWorkout) {
-      setHeightCm(String(latestWorkout.heightCm));
-      setWeightKg(String(latestWorkout.weightKg));
-      setGoal(latestWorkout.goal);
-      setDaysPerWeek(String(latestWorkout.daysPerWeek));
-      setGeneratedPlan(normalizeWorkoutPayload(latestWorkout.planJson));
-    }
-  }, [latestWorkout?.id]);
 
   const isActive = currentUser?.status === 'ACTIVE';
   const daysLeft = getDaysRemaining(currentUser?.membershipEnd);
@@ -658,7 +639,29 @@ export default function MemberViews({ activeTab, setActiveTab }) {
     );
   }
 
-  // 4. AI WORKOUT GENERATOR (UI REVISION ONLY)
+  // 4. AI WORKOUT GENERATOR
+  return (
+    <MemberWorkoutPlanner
+      key={latestWorkout?.id || 'empty'}
+      latestWorkout={latestWorkout}
+      workouts={state.workouts || []}
+      generateWorkout={generateWorkout}
+      deleteWorkout={deleteWorkout}
+    />
+  );
+}
+
+function MemberWorkoutPlanner({ latestWorkout, workouts, generateWorkout, deleteWorkout }) {
+  const [heightCm, setHeightCm] = useState(() => (latestWorkout ? String(latestWorkout.heightCm) : '170'));
+  const [weightKg, setWeightKg] = useState(() => (latestWorkout ? String(latestWorkout.weightKg) : '70'));
+  const [goal, setGoal] = useState(() => latestWorkout?.goal || 'Muscle Gain');
+  const [daysPerWeek, setDaysPerWeek] = useState(() => (latestWorkout ? String(latestWorkout.daysPerWeek) : '3'));
+  const [generatedPlan, setGeneratedPlan] = useState(() => normalizeWorkoutPayload(latestWorkout?.planJson));
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [workoutError, setWorkoutError] = useState('');
+  const [confirmWorkoutId, setConfirmWorkoutId] = useState(null);
+  const [deletingWorkout, setDeletingWorkout] = useState(false);
+
   const h = Number(heightCm) / 100;
   const bmi = h > 0 ? (Number(weightKg) / (h * h)).toFixed(1) : '—';
 
@@ -739,13 +742,13 @@ export default function MemberViews({ activeTab, setActiveTab }) {
             </Button>
           </form>
 
-          {(state.workouts || []).length > 0 && (
+          {workouts.length > 0 && (
             <div className="mt-6 pt-5 border-t border-zinc-100 space-y-2">
               <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
                 Saved Program History
               </p>
               <div className="space-y-1.5 max-h-52 overflow-y-auto">
-                {state.workouts.map((w) => (
+                {workouts.map((w) => (
                   <div
                     key={w.id}
                     className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-zinc-50 border border-zinc-200 text-xs"

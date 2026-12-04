@@ -1,7 +1,7 @@
 # Entity-Relationship Diagram (ERD) — Fitness Brigade Gym Management System
 
 Verified directly against the live **Supabase PostgreSQL** database (`public` schema) and [`server/prisma/schema.prisma`](file:///c:/Users/aaron/FITNESSBRIGADESYSTEM/server/prisma/schema.prisma).  
-**Summary:** 9 tables · 6 PostgreSQL enums · 7 foreign-key relationships · 12 unique indexes (9 PK + 3 unique constraints).
+**Summary:** 9 tables · 6 PostgreSQL enums · 7 foreign-key relationships · 13 unique indexes (9 PK + 4 unique constraints).
 
 ---
 
@@ -26,6 +26,11 @@ erDiagram
         text plan "nullable, default Monthly"
         timestamp membershipEnd "nullable"
         bool isDeleted "NOT NULL, default false"
+        timestamp deletedAt "nullable"
+        text googleId UK "nullable, unique"
+        text authProvider "NOT NULL, default LOCAL"
+        text resetTokenHash "nullable"
+        timestamp resetTokenExpiresAt "nullable"
         timestamp createdAt "NOT NULL, default CURRENT_TIMESTAMP"
         timestamp updatedAt "NOT NULL, Prisma updatedAt"
     }
@@ -76,6 +81,8 @@ erDiagram
         AssignmentSource assignedBy "NOT NULL, default MEMBER_REQUEST"
         text notes "nullable"
         text contactLink "nullable"
+        bool isDeleted "NOT NULL, default false"
+        timestamp endedAt "nullable"
         timestamp dateSubmitted "NOT NULL, default CURRENT_TIMESTAMP"
         timestamp updatedAt "NOT NULL, Prisma updatedAt"
     }
@@ -89,6 +96,8 @@ erDiagram
         text status "NOT NULL, default Operational"
         timestamp lastInspected "NOT NULL, default CURRENT_TIMESTAMP"
         text notes "nullable"
+        bool isDeleted "NOT NULL, default false"
+        timestamp deletedAt "nullable"
         timestamp createdAt "NOT NULL, default CURRENT_TIMESTAMP"
         timestamp updatedAt "NOT NULL, Prisma updatedAt"
     }
@@ -176,6 +185,7 @@ erDiagram
 | :--- | :--- | :--- | :--- |
 | `User` | `User_pkey` | Primary Key | `id` |
 | `User` | `User_email_key` | Unique Index | `email` |
+| `User` | `User_googleId_key` | Unique Index | `googleId` |
 | `Payment` | `Payment_pkey` | Primary Key | `id` |
 | `Attendance` | `Attendance_pkey` | Primary Key | `id` |
 | `TrainerSchedule` | `TrainerSchedule_pkey` | Primary Key | `id` |
@@ -191,7 +201,7 @@ erDiagram
 
 ## 4. Complete Data Dictionary
 
-### `User` (18 columns)
+### `User` (23 columns)
 Stores all system accounts across the 5 RBAC roles (`MEMBER`, `STAFF`, `TRAINER`, `ADMIN`, `OWNER`).
 
 | Column | PostgreSQL Type | Nullable | Default / Constraint | Description |
@@ -212,6 +222,11 @@ Stores all system accounts across the 5 RBAC roles (`MEMBER`, `STAFF`, `TRAINER`
 | `plan` | `text` | YES | `'Monthly'::text` | Selected membership plan (`Monthly` / `Yearly`) |
 | `membershipEnd` | `timestamp` | YES | `NULL` | Membership expiration timestamp |
 | `isDeleted` | `bool` | NO | `false` | Soft-delete flag to preserve historical records |
+| `deletedAt` | `timestamp` | YES | `NULL` | Timestamp when the account was archived |
+| `googleId` | `text` | YES | UK (`User_googleId_key`) | Verified Google OAuth `sub` identifier |
+| `authProvider` | `text` | NO | `'LOCAL'::text` | Authentication origin (`LOCAL` or `GOOGLE`) |
+| `resetTokenHash` | `text` | YES | `NULL` | SHA-256 hash of 6-digit password reset code |
+| `resetTokenExpiresAt` | `timestamp` | YES | `NULL` | 15-minute expiration timestamp for password reset code |
 | `createdAt` | `timestamp` | NO | `CURRENT_TIMESTAMP` | Account creation timestamp |
 | `updatedAt` | `timestamp` | NO | Prisma `@updatedAt` | Last profile/status update timestamp |
 
@@ -258,7 +273,7 @@ Stores each trainer's weekly available coaching time slots.
 | `scheduleJson` | `jsonb` | NO | `'{}'::jsonb` | Day-to-time-slot map (e.g., Monday → `["6AM", "7AM"]`) |
 | `updatedAt` | `timestamp` | NO | Prisma `@updatedAt` | Last schedule update timestamp |
 
-### `CoachingEnrollment` (13 columns)
+### `CoachingEnrollment` (15 columns)
 Tracks member-requested coaching enrollments and admin-assigned trainer pairings.
 
 | Column | PostgreSQL Type | Nullable | Default / Constraint | Description |
@@ -274,10 +289,12 @@ Tracks member-requested coaching enrollments and admin-assigned trainer pairings
 | `assignedBy` | `AssignmentSource` | NO | `'MEMBER_REQUEST'::"AssignmentSource"` | Whether initiated by `MEMBER_REQUEST` or `ADMIN` |
 | `notes` | `text` | YES | `NULL` | Fitness goals or session notes |
 | `contactLink` | `text` | YES | `NULL` | Trainer contact link shared on acceptance |
+| `isDeleted` | `bool` | NO | `false` | Soft-delete flag when coaching relationship is ended/reassigned |
+| `endedAt` | `timestamp` | YES | `NULL` | Timestamp when coaching enrollment was archived |
 | `dateSubmitted` | `timestamp` | NO | `CURRENT_TIMESTAMP` | Request/assignment creation date |
 | `updatedAt` | `timestamp` | NO | Prisma `@updatedAt` | Last update timestamp |
 
-### `Equipment` (10 columns)
+### `Equipment` (12 columns)
 Standalone facility inventory and maintenance condition tracker.
 
 | Column | PostgreSQL Type | Nullable | Default / Constraint | Description |
@@ -290,6 +307,8 @@ Standalone facility inventory and maintenance condition tracker.
 | `status` | `text` | NO | `'Operational'::text` | Condition (`Operational`, `Maintenance Required`, `Out of Order`) |
 | `lastInspected` | `timestamp` | NO | `CURRENT_TIMESTAMP` | Last inspection timestamp |
 | `notes` | `text` | YES | `NULL` | Inspection/repair notes |
+| `isDeleted` | `bool` | NO | `false` | Soft-delete flag for retired/archived equipment |
+| `deletedAt` | `timestamp` | YES | `NULL` | Timestamp when equipment was archived |
 | `createdAt` | `timestamp` | NO | `CURRENT_TIMESTAMP` | Record creation timestamp |
 | `updatedAt` | `timestamp` | NO | Prisma `@updatedAt` | Last update timestamp |
 
@@ -343,15 +362,17 @@ Persists generated multi-day workout splits and member body metrics per generati
 
 ## 5. Mock Defense Design Notes (Architecture & Normalization Justification)
 
-1. **Single `User` Table with `Role` Enum + Dual Foreign Keys in `CoachingEnrollment`:**
-   - All five roles (`MEMBER`, `STAFF`, `TRAINER`, `ADMIN`, `OWNER`) share a single `User` entity for unified authentication (`email` + `passwordHash`) and RBAC middleware.
+1. **Single `User` Table with `Role` Enum + Google OAuth & Password Reset Columns:**
+   - All five roles (`MEMBER`, `STAFF`, `TRAINER`, `ADMIN`, `OWNER`) share a single `User` entity for unified authentication (`email` + `passwordHash` or Google OAuth `googleId` / `authProvider`) and RBAC middleware.
+   - `resetTokenHash` stores a SHA-256 hash of 6-digit password reset codes (15-minute TTL via `resetTokenExpiresAt`) so raw reset tokens are never stored in the database.
    - `CoachingEnrollment` acts as a many-to-many associative table between members and trainers via two separate foreign keys (`memberId` and `trainerId`) referencing `User.id`.
 2. **Why `Equipment` and `SystemSetting` Have No Foreign Keys:**
-   - `Equipment` is a shared facility asset register not owned by an individual user; Admin/Staff roles operate on it via RBAC API guards.
+   - `Equipment` is a shared facility asset register not owned by an individual user; Admin/Staff roles operate on it via RBAC API guards, and the Gemini RAG service reads operational machines (`isDeleted = false` and `status = 'Operational'`) when generating workouts.
    - `SystemSetting` is a singleton configuration table (`id = 1`) holding gym-wide fees, GCash/Maya credentials, and promo metadata read globally by all portals.
-3. **Soft Delete (`isDeleted`) vs. `ON DELETE CASCADE` / `SET NULL`:**
-   - Application-level deletes set `User.isDeleted = true` instead of issuing SQL `DELETE` so financial ledgers (`Payment`), check-in logs (`Attendance`), and coaching history remain intact for Owner reporting and audit trails.
-   - `Attendance.userId` is nullable with `ON DELETE SET NULL` specifically so unregistered `WALK_IN` guests can be logged and historical attendance rows survive even if a test/hard delete occurs.
+3. **3-Tier Delete Architecture (`isDeleted` + Immutable Ledgers + Safe Hard Delete):**
+   - `User` (`Members` & `Personnel`), `Equipment`, and `CoachingEnrollment` use soft delete (`isDeleted = true` + `deletedAt`/`endedAt`) with Admin Archive/Restore support so financial ledgers (`Payment`), check-in logs (`Attendance`), and coaching history remain intact.
+   - `Payment` and `Attendance` are append-only immutable ledgers (`Attendance.userId` is nullable with `ON DELETE SET NULL` to support unregistered `WALK_IN` guests).
+   - `WorkoutProgram` supports safe hard delete (`DELETE /api/workouts/:id`) so members can remove old generated splits without impacting financial or facility records.
 4. **Intentional Snapshot Fields (`memberName`, `trainerName`, `verifiedBy`, `Attendance.name`):**
    - Transactional tables intentionally snapshot display names and verifier strings at the time of payment, check-in, or enrollment so receipts and Owner financial ledgers remain historically accurate even if a user later changes their profile name.
 5. **Why `jsonb` Is Used for `TrainerSchedule` and `WorkoutProgram`:**

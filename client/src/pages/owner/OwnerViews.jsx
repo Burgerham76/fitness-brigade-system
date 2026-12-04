@@ -1,7 +1,8 @@
 import { Download } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
-import { useStore } from '../../services/store';
+import { useStore } from '../../services/useStore';
 import { Button, Card, PageHeader, StatTile, StatusBadge } from '../../components/ui/Primitives';
+import { getTodayIsoDate } from '../../utils/dates';
 
 function csvCell(v) {
   const s = String(v ?? '');
@@ -64,7 +65,7 @@ export default function OwnerViews({ activeTab }) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `fitness-brigade-financials-${new Date().toISOString().split('T')[0]}.csv`;
+    a.download = `fitness-brigade-financials-${getTodayIsoDate()}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };

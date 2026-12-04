@@ -100,11 +100,11 @@ Add these to local `server/.env` / `client/.env` and to **Render** / **Netlify**
 ## Phase 3: Final Polish, Demo Removal & Multi-Pass Verification Loop
 
 ### Batch 3A — Final Production Switch + Code Hygiene + Docs Sync
-- [ ] **After all features pass QA**, remove the `DEMO:` switcher bar (`AppShell.jsx`), `Quick Demo Access` buttons + pre-filled demo credentials (`AuthPage.jsx`), and `switchDemoUser` (`store.jsx`)
-- [ ] Fix all `oxlint` warnings in `client/` (`0 errors, 0 warnings`) and verify clean `npm run build`
-- [ ] Sync `ERD.md`, `System_Workflow_Guide.md`, `Product_Backlog.md`, `server/.env.example`, `client/.env.example`, and `render.yaml`
+- [x] **After all features pass QA**, remove the `DEMO:` switcher bar (`AppShell.jsx`), `Quick Demo Access` buttons + pre-filled demo credentials (`AuthPage.jsx`), and `switchDemoUser` (`store.jsx`)
+- [x] Fix all `oxlint` warnings in `client/` (`0 errors, 0 warnings`) and verify clean `npm run build`
+- [x] Sync `ERD.md`, `System_Workflow_Guide.md`, `Product_Backlog.md`, `server/.env.example`, `client/.env.example`, and `render.yaml`
 
 ### Batch 3B — Security Audit & Multi-Pass Live QA Loop
-- [ ] Scan repo, `git ls-files`, `git diff`, and `client/dist/` for zero leaked secrets or `.env` files
-- [ ] Run end-to-end API + browser verification (TC-01/TC-07 validation, TC-03 equipment-aware Gemini RAG, Google OAuth verification error/success handling, Nodemailer/forgot-password flow, soft-delete + restore + confirmation modals, RBAC `403` enforcement)
-- [ ] Clean up any QA test records from Supabase, mark all checklist items complete, and push final clean build to `main`
+- [x] Scan repo, `git ls-files`, `git diff`, and `client/dist/` for zero leaked secrets or `.env` files
+- [x] Run end-to-end API + browser verification (TC-01/TC-07 validation, TC-03 equipment-aware Gemini RAG, Google OAuth verification error/success handling, Nodemailer/forgot-password flow, soft-delete + restore + confirmation modals, RBAC `403` enforcement)
+- [x] Clean up any QA test records from Supabase, mark all checklist items complete, and push final clean build to `main`

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ArrowRight, ShieldCheck, CheckCircle2 } from 'lucide-react';
 import { GoogleLogin } from '@react-oauth/google';
-import { useStore } from '../../services/store';
+import { useStore } from '../../services/useStore';
 import { Button, InputField, SelectField } from '../../components/ui/Primitives';
 import {
   firstError,
@@ -13,15 +13,6 @@ import {
 
 const HAS_GOOGLE_OAUTH = Boolean(import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim());
 
-const DEMO_QUICK = [
-  { label: 'Active Member', email: 'member@gym.com' },
-  { label: 'Pending Member', email: 'pending@gym.com' },
-  { label: 'Front Desk Staff', email: 'staff@gym.com' },
-  { label: 'Coach / Trainer', email: 'trainer@gym.com' },
-  { label: 'System Admin', email: 'admin@gym.com' },
-  { label: 'Gym Owner', email: 'owner@gym.com' },
-];
-
 export default function AuthPage() {
   const {
     login,
@@ -29,15 +20,14 @@ export default function AuthPage() {
     requestPasswordReset,
     confirmPasswordReset,
     registerMember,
-    switchDemoUser,
     state,
   } = useStore();
   const [mode, setMode] = useState('login'); // 'login' | 'register' | 'forgot'
   const [error, setError] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
 
-  const [email, setEmail] = useState('member@gym.com');
-  const [password, setPassword] = useState('password');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
 
   const [forgotStep, setForgotStep] = useState(1);
   const [forgotEmail, setForgotEmail] = useState('');
@@ -250,7 +240,7 @@ export default function AuthPage() {
             </h2>
             <p className="text-sm text-zinc-500 mt-1">
               {mode === 'login'
-                ? 'Sign in with your gym credentials or use a demo role below.'
+                ? 'Sign in with your gym account or continue with Google.'
                 : mode === 'register'
                   ? 'Register your profile, then verify payment online to unlock your pass.'
                   : 'Verify your email with a 6-digit code to set a new password.'}
@@ -492,25 +482,6 @@ export default function AuthPage() {
                 </div>
               </div>
             )}
-          </div>
-
-          {/* Quick Demo Access */}
-          <div className="mt-6">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 mb-2.5">
-              Quick Demo Access (Password: password)
-            </p>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {DEMO_QUICK.map((d) => (
-                <button
-                  key={d.email}
-                  type="button"
-                  onClick={() => switchDemoUser(d.email)}
-                  className="px-3 py-2 text-left bg-white border border-zinc-200 hover:border-[#0A0A0A] rounded-lg text-xs font-medium text-[#0A0A0A] transition cursor-pointer"
-                >
-                  {d.label}
-                </button>
-              ))}
-            </div>
           </div>
         </div>
       </div>

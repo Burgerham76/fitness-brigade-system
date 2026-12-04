@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Eye, EyeOff, KeyRound } from 'lucide-react';
-import { useStore } from '../../services/store';
+import { useStore } from '../../services/useStore';
 import { Button, Card, InputField, PageHeader, StatusBadge } from '../../components/ui/Primitives';
 import {
   firstError,

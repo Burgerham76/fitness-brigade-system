@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
-import { StoreProvider, useStore } from './services/store';
+import { useState } from 'react';
+import { StoreProvider } from './services/store';
+import { useStore } from './services/useStore';
 import AppShell from './components/layout/AppShell';
 import { Toast } from './components/ui/Primitives';
 import AuthPage from './pages/auth/AuthPage';
@@ -10,22 +11,8 @@ import AdminViews from './pages/admin/AdminViews';
 import OwnerViews from './pages/owner/OwnerViews';
 import ProfileView from './pages/shared/ProfileView';
 
-function MainRouter() {
-  const { currentUser, toast } = useStore();
+function AuthenticatedApp({ currentUser, toast }) {
   const [activeTab, setActiveTab] = useState('dashboard');
-
-  useEffect(() => {
-    setActiveTab('dashboard');
-  }, [currentUser?.id]);
-
-  if (!currentUser) {
-    return (
-      <>
-        <AuthPage />
-        <Toast toast={toast} />
-      </>
-    );
-  }
 
   const renderRoleView = () => {
     if (activeTab === 'profile') {
@@ -59,6 +46,21 @@ function MainRouter() {
       <Toast toast={toast} />
     </>
   );
+}
+
+function MainRouter() {
+  const { currentUser, toast } = useStore();
+
+  if (!currentUser) {
+    return (
+      <>
+        <AuthPage />
+        <Toast toast={toast} />
+      </>
+    );
+  }
+
+  return <AuthenticatedApp key={currentUser.id} currentUser={currentUser} toast={toast} />;
 }
 
 export default function App() {
