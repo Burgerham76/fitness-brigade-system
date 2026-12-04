@@ -3,7 +3,7 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { OAuth2Client } from 'google-auth-library';
 import prisma from '../config/prisma.js';
-import { signToken, verifyToken } from '../middleware/auth.js';
+import { signToken, syncMemberExpiry, verifyToken } from '../middleware/auth.js';
 import { sendPasswordResetEmail, sendWelcomeEmail } from '../config/mailer.js';
 import {
   firstError,
@@ -132,8 +132,9 @@ router.post('/login', async (req, res) => {
       return res.status(401).json({ error: 'Invalid email or password.' });
     }
 
-    const token = signToken(user);
-    return res.json({ token, user: sanitizeUser(user) });
+    const syncedUser = await syncMemberExpiry(user);
+    const token = signToken(syncedUser);
+    return res.json({ token, user: sanitizeUser(syncedUser) });
   } catch (err) {
     console.error('Login error:', err);
     return res.status(500).json({ error: 'Login failed.' });
@@ -216,6 +217,7 @@ router.post('/google', async (req, res) => {
       });
     }
 
+    user = await syncMemberExpiry(user);
     const token = signToken(user);
     return res.json({ token, user: sanitizeUser(user), isNewUser });
   } catch (err) {

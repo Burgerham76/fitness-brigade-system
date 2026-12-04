@@ -568,8 +568,10 @@ export function StoreProvider({ children }) {
       });
       await refreshData();
       showToast('Client session details updated.');
+      return { ok: true };
     } catch (err) {
       showToast(err.message, 'error');
+      return { ok: false, error: err.message };
     }
   };
 

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import prisma from '../config/prisma.js';
-import { requireActiveMember, requireRole, verifyToken } from '../middleware/auth.js';
+import { requireActiveMember, requireRole, syncMemberExpiry, verifyToken } from '../middleware/auth.js';
 import { validatePersonName } from '../utils/validators.js';
 
 const router = Router();
@@ -76,16 +76,17 @@ router.post('/manual', verifyToken, requireRole('STAFF', 'ADMIN'), async (req, r
     if (!member || member.isDeleted || member.role !== 'MEMBER') {
       return res.status(404).json({ error: 'Member not found.' });
     }
-    if (member.status !== 'ACTIVE') {
+    const syncedMember = await syncMemberExpiry(member);
+    if (syncedMember.status !== 'ACTIVE') {
       return res.status(400).json({ error: 'Member must be ACTIVE for manual check-in.' });
     }
 
     const record = await prisma.attendance.create({
       data: {
-        userId: member.id,
-        name: member.name,
+        userId: syncedMember.id,
+        name: syncedMember.name,
         type: 'STAFF_MANUAL',
-        plan: member.plan || 'Monthly',
+        plan: syncedMember.plan || 'Monthly',
         status: 'Staff Assisted',
       },
     });

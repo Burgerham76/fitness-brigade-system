@@ -804,7 +804,7 @@ function MemberWorkoutPlanner({ latestWorkout, workouts, generateWorkout, delete
                     <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-[#0A0A0A] text-white">
                       <Sparkles className="w-3 h-3 text-[#CC0000]" />
                       {generatedPlan.source === 'gemini-rag'
-                        ? `Gemini AI · Literature & Equipment RAG (${generatedPlan.modelUsed || 'gemini-4-hydrogen'})`
+                        ? `Gemini AI · Literature & Equipment RAG (${generatedPlan.modelUsed || 'gemini-3.5-flash-lite'})`
                         : 'Equipment-Grounded RAG Plan'}
                     </span>
                     {generatedPlan.bmiCategory && (

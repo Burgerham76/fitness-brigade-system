@@ -10,6 +10,7 @@ export default function TrainerViews({ activeTab, setActiveTab }) {
   const [sessionForm, setSessionForm] = useState({ schedule: '', notes: '' });
   const [confirmAction, setConfirmAction] = useState(null);
   const [confirming, setConfirming] = useState(false);
+  const [savingSession, setSavingSession] = useState(false);
 
   const handleConfirmEnrollment = async () => {
     if (!confirmAction) return;
@@ -305,10 +306,15 @@ export default function TrainerViews({ activeTab, setActiveTab }) {
         title={`Edit Session — ${editingClient?.memberName}`}
       >
         <form
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
-            updateEnrollmentSession(editingClient.id, sessionForm);
-            setEditingClient(null);
+            setSavingSession(true);
+            try {
+              const res = await updateEnrollmentSession(editingClient.id, sessionForm);
+              if (res?.ok) setEditingClient(null);
+            } finally {
+              setSavingSession(false);
+            }
           }}
           className="space-y-4"
         >
@@ -325,10 +331,12 @@ export default function TrainerViews({ activeTab, setActiveTab }) {
             onChange={(e) => setSessionForm({ ...sessionForm, notes: e.target.value })}
           />
           <div className="flex justify-end gap-2">
-            <Button variant="secondary" onClick={() => setEditingClient(null)}>
+            <Button variant="secondary" onClick={() => setEditingClient(null)} disabled={savingSession}>
               Cancel
             </Button>
-            <Button type="submit">Save Session</Button>
+            <Button type="submit" disabled={savingSession}>
+              {savingSession ? 'Saving...' : 'Save Session'}
+            </Button>
           </div>
         </form>
       </Modal>

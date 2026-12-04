@@ -15,6 +15,21 @@ export function signToken(user) {
   });
 }
 
+export async function syncMemberExpiry(user) {
+  if (
+    user?.role === 'MEMBER' &&
+    user.status === 'ACTIVE' &&
+    user.membershipEnd &&
+    new Date(user.membershipEnd) < new Date()
+  ) {
+    return prisma.user.update({
+      where: { id: user.id },
+      data: { status: 'EXPIRED' },
+    });
+  }
+  return user;
+}
+
 export async function verifyToken(req, res, next) {
   try {
     const authHeader = req.headers.authorization || '';
@@ -35,7 +50,8 @@ export async function verifyToken(req, res, next) {
       return res.status(403).json({ error: 'Account is deactivated. Contact System Admin.' });
     }
 
-    req.user = user;
+    const syncedUser = await syncMemberExpiry(user);
+    req.user = syncedUser;
     next();
   } catch (err) {
     return res.status(401).json({ error: 'Invalid or expired token.' });

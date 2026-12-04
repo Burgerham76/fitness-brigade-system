@@ -263,7 +263,8 @@ router.patch('/personnel/:id', verifyToken, requireRole('ADMIN'), async (req, re
       name !== undefined ? validatePersonName(name, 'Full name') : null,
       role !== undefined && !ALLOWED_PERSONNEL_ROLES.includes(role) ? 'Invalid personnel role.' : null,
       phone !== undefined ? validatePhone(phone, 'Phone number', { required: false }) : null,
-      contactLink !== undefined ? validateOptionalUrl(contactLink, 'Contact link') : null
+      contactLink !== undefined ? validateOptionalUrl(contactLink, 'Contact link') : null,
+      status !== undefined && !['ACTIVE', 'INACTIVE'].includes(status) ? 'Invalid account status.' : null
     );
     if (validationError) {
       return res.status(400).json({ error: validationError });

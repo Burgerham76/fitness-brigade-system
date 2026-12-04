@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import prisma from '../config/prisma.js';
-import { requireActiveMember, requireRole, verifyToken } from '../middleware/auth.js';
+import { requireActiveMember, requireRole, syncMemberExpiry, verifyToken } from '../middleware/auth.js';
 
 const router = Router();
 
@@ -108,8 +108,11 @@ router.patch('/enrollments/:id/respond', verifyToken, requireRole('TRAINER'), as
       return res.status(400).json({ error: 'Invalid decision.' });
     }
     const enrollment = await prisma.coachingEnrollment.findUnique({ where: { id: req.params.id } });
-    if (!enrollment || enrollment.trainerId !== req.user.id) {
+    if (!enrollment || enrollment.isDeleted || enrollment.trainerId !== req.user.id) {
       return res.status(404).json({ error: 'Enrollment request not found.' });
+    }
+    if (enrollment.status !== 'PENDING') {
+      return res.status(409).json({ error: 'Enrollment request has already been processed.' });
     }
 
     const updated = await prisma.coachingEnrollment.update({
@@ -130,7 +133,7 @@ router.patch('/enrollments/:id/session', verifyToken, requireRole('TRAINER'), as
   try {
     const { schedule, notes } = req.body;
     const enrollment = await prisma.coachingEnrollment.findUnique({ where: { id: req.params.id } });
-    if (!enrollment || enrollment.trainerId !== req.user.id) {
+    if (!enrollment || enrollment.isDeleted || enrollment.trainerId !== req.user.id || enrollment.status !== 'ACCEPTED') {
       return res.status(404).json({ error: 'Client enrollment not found.' });
     }
     const updated = await prisma.coachingEnrollment.update({
@@ -150,12 +153,13 @@ router.patch('/enrollments/:id/session', verifyToken, requireRole('TRAINER'), as
 router.post('/assign', verifyToken, requireRole('ADMIN'), async (req, res) => {
   try {
     const { memberId, trainerId, notes } = req.body;
-    const member = await prisma.user.findUnique({ where: { id: memberId } });
+    const rawMember = await prisma.user.findUnique({ where: { id: memberId } });
     const trainer = await prisma.user.findUnique({ where: { id: trainerId } });
 
-    if (!member || member.isDeleted || member.role !== 'MEMBER') {
+    if (!rawMember || rawMember.isDeleted || rawMember.role !== 'MEMBER') {
       return res.status(404).json({ error: 'Member not found.' });
     }
+    const member = await syncMemberExpiry(rawMember);
     if (member.status !== 'ACTIVE') {
       return res.status(400).json({ error: 'Member must be ACTIVE before assigning a trainer.' });
     }

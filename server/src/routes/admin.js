@@ -70,6 +70,10 @@ router.patch('/equipment/:id', verifyToken, requireRole('ADMIN', 'OWNER'), async
       status !== undefined && !ALLOWED_EQUIPMENT_STATUSES.includes(status) ? 'Invalid equipment status.' : null
     );
     if (validationError) return res.status(400).json({ error: validationError });
+    const existing = await prisma.equipment.findUnique({ where: { id: req.params.id } });
+    if (!existing || existing.isDeleted) {
+      return res.status(404).json({ error: 'Equipment item not found.' });
+    }
     const updated = await prisma.equipment.update({
       where: { id: req.params.id },
       data: {
@@ -204,7 +208,7 @@ router.get('/notifications', verifyToken, async (req, res) => {
 router.patch('/notifications/read-all', verifyToken, async (req, res) => {
   try {
     await prisma.notification.updateMany({
-      where: { OR: [{ userId: req.user.id }, { userId: null }], read: false },
+      where: { userId: req.user.id, read: false },
       data: { read: true },
     });
     res.json({ ok: true });

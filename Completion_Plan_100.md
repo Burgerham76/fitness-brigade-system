@@ -12,12 +12,12 @@ Add these to local `server/.env` / `client/.env` and to **Render** / **Netlify**
 
 - [x] **`GEMINI_API_KEY`** *(Backend — `server/.env` saved locally; still needs to be added to Render)*
   - Separate free API key saved locally in gitignored `server/.env`.
-- [ ] **`GOOGLE_CLIENT_ID` & `VITE_GOOGLE_CLIENT_ID`** *(Backend: `server/.env` & Render; Frontend: `client/.env` & Netlify)*
+- [x] **`GOOGLE_CLIENT_ID` & `VITE_GOOGLE_CLIENT_ID`** *(Backend: `server/.env` & Render; Frontend: `client/.env` & Netlify)*
   - Google Cloud Console → *APIs & Services → Credentials → Create OAuth Client ID (Web application)*.
   - Authorized JavaScript origins:
     - `http://localhost:5173`
     - `https://calm-entremet-5bdd49.netlify.app`
-- [ ] **`SMTP_USER` & `SMTP_PASS`** *(Backend — `server/.env` & Render)*
+- [x] **`SMTP_USER` & `SMTP_PASS`** *(Backend — `server/.env` & Render)*
   - Gmail address + 16-character **Gmail App Password** (`https://myaccount.google.com/apppasswords` with 2-Step Verification enabled; `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`).
 
 ---
