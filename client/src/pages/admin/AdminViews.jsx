@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Pencil, Plus, RotateCcw, Search, Trash2, UserPlus } from 'lucide-react';
 import { useStore } from '../../services/useStore';
 import {
@@ -101,6 +101,7 @@ export default function AdminViews({ activeTab, setActiveTab }) {
   const [showArchivedEquipment, setShowArchivedEquipment] = useState(false);
   const [confirmAction, setConfirmAction] = useState(null);
   const [confirming, setConfirming] = useState(false);
+  const actionLockRef = useRef(false);
 
   const members = state.users.filter((u) => !u.isDeleted && u.role === 'MEMBER');
   const archivedMembers = state.users.filter((u) => u.isDeleted && u.role === 'MEMBER');
@@ -112,7 +113,8 @@ export default function AdminViews({ activeTab, setActiveTab }) {
   const eqAlerts = activeEquipment.filter((e) => e.status !== 'Operational');
 
   const runConfirmAction = async () => {
-    if (!confirmAction) return;
+    if (!confirmAction || actionLockRef.current) return;
+    actionLockRef.current = true;
     setConfirming(true);
     try {
       if (confirmAction.type === 'archiveMember') await deleteMember(confirmAction.id);
@@ -122,6 +124,7 @@ export default function AdminViews({ activeTab, setActiveTab }) {
       else if (confirmAction.type === 'archiveEquipment') await deleteEquipment(confirmAction.id);
       setConfirmAction(null);
     } finally {
+      actionLockRef.current = false;
       setConfirming(false);
     }
   };
@@ -264,12 +267,14 @@ export default function AdminViews({ activeTab, setActiveTab }) {
 
     const handleAssignSubmit = async (e) => {
       e.preventDefault();
-      if (!assignTarget || !selectedTrainerId) return;
+      if (!assignTarget || !selectedTrainerId || actionLockRef.current) return;
+      actionLockRef.current = true;
       setAssigning(true);
       try {
         const res = await assignTrainerToMember(assignTarget.id, selectedTrainerId, assignNotes);
         if (res?.ok) setAssignTarget(null);
       } finally {
+        actionLockRef.current = false;
         setAssigning(false);
       }
     };
@@ -306,6 +311,7 @@ export default function AdminViews({ activeTab, setActiveTab }) {
 
     const handleMemberSave = async (e) => {
       e.preventDefault();
+      if (actionLockRef.current) return;
       setMemberError('');
       const err = firstError(
         validatePersonName(memberForm.name, 'Full name'),
@@ -316,6 +322,7 @@ export default function AdminViews({ activeTab, setActiveTab }) {
         setMemberError(err);
         return;
       }
+      actionLockRef.current = true;
       setSavingMember(true);
       try {
         const res = editingMember
@@ -324,6 +331,7 @@ export default function AdminViews({ activeTab, setActiveTab }) {
         if (res?.ok) setMemberModalOpen(false);
         else setMemberError(res?.error || 'Failed to save member.');
       } finally {
+        actionLockRef.current = false;
         setSavingMember(false);
       }
     };
@@ -894,6 +902,7 @@ export default function AdminViews({ activeTab, setActiveTab }) {
 
     const handleSaveEq = async (e) => {
       e.preventDefault();
+      if (actionLockRef.current) return;
       setEqError('');
       const err = firstError(
         validateNonEmptyText(eqForm.name, 'Equipment name', { min: 2, max: 100 }),
@@ -903,6 +912,7 @@ export default function AdminViews({ activeTab, setActiveTab }) {
         setEqError(err);
         return;
       }
+      actionLockRef.current = true;
       setSavingEq(true);
       try {
         const res = editingEq
@@ -911,6 +921,7 @@ export default function AdminViews({ activeTab, setActiveTab }) {
         if (res?.ok) setEqOpen(false);
         else setEqError(res?.error || 'Failed to save equipment.');
       } finally {
+        actionLockRef.current = false;
         setSavingEq(false);
       }
     };

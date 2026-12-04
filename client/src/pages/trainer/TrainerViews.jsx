@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Check, Pencil, X } from 'lucide-react';
 import { useStore } from '../../services/useStore';
 import { Button, Card, ConfirmModal, InputField, Modal, PageHeader, StatTile, StatusBadge } from '../../components/ui/Primitives';
@@ -11,14 +11,18 @@ export default function TrainerViews({ activeTab, setActiveTab }) {
   const [confirmAction, setConfirmAction] = useState(null);
   const [confirming, setConfirming] = useState(false);
   const [savingSession, setSavingSession] = useState(false);
+  const confirmLockRef = useRef(false);
+  const sessionLockRef = useRef(false);
 
   const handleConfirmEnrollment = async () => {
-    if (!confirmAction) return;
+    if (!confirmAction || confirmLockRef.current) return;
+    confirmLockRef.current = true;
     setConfirming(true);
     try {
       await respondEnrollment(confirmAction.id, confirmAction.decision);
       setConfirmAction(null);
     } finally {
+      confirmLockRef.current = false;
       setConfirming(false);
     }
   };
@@ -308,11 +312,14 @@ export default function TrainerViews({ activeTab, setActiveTab }) {
         <form
           onSubmit={async (e) => {
             e.preventDefault();
+            if (sessionLockRef.current) return;
+            sessionLockRef.current = true;
             setSavingSession(true);
             try {
               const res = await updateEnrollmentSession(editingClient.id, sessionForm);
               if (res?.ok) setEditingClient(null);
             } finally {
+              sessionLockRef.current = false;
               setSavingSession(false);
             }
           }}

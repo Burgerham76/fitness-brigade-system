@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Check, Eye, Pencil, Plus, Search, Trash2, UserCheck, X } from 'lucide-react';
 import { useStore } from '../../services/useStore';
 import { getDaysRemaining, getTodayIsoDate } from '../../utils/dates';
@@ -36,9 +36,14 @@ export default function StaffViews({ activeTab, setActiveTab }) {
   const [checkingInId, setCheckingInId] = useState(null);
   const [confirmAction, setConfirmAction] = useState(null);
   const [confirming, setConfirming] = useState(false);
+  const walkinLockRef = useRef(false);
+  const memberLockRef = useRef(false);
+  const confirmLockRef = useRef(false);
+  const checkinLockRef = useRef(false);
 
   const runConfirmAction = async () => {
-    if (!confirmAction) return;
+    if (!confirmAction || confirmLockRef.current) return;
+    confirmLockRef.current = true;
     setConfirming(true);
     try {
       if (confirmAction.type === 'verifyPayment') {
@@ -49,6 +54,7 @@ export default function StaffViews({ activeTab, setActiveTab }) {
       }
       setConfirmAction(null);
     } finally {
+      confirmLockRef.current = false;
       setConfirming(false);
     }
   };
@@ -190,11 +196,13 @@ export default function StaffViews({ activeTab, setActiveTab }) {
           saving={savingWalkin}
           fee={state.settings.dayPassFee}
           onSubmit={async () => {
+            if (walkinLockRef.current) return;
             const err = validatePersonName(walkinName, 'Guest name');
             if (err) {
               setWalkinError(err);
               return;
             }
+            walkinLockRef.current = true;
             setSavingWalkin(true);
             try {
               const res = await logWalkinPass(walkinName.trim());
@@ -206,6 +214,7 @@ export default function StaffViews({ activeTab, setActiveTab }) {
               setWalkinName('');
               setWalkinOpen(false);
             } finally {
+              walkinLockRef.current = false;
               setSavingWalkin(false);
             }
           }}
@@ -267,11 +276,14 @@ export default function StaffViews({ activeTab, setActiveTab }) {
                     size="sm"
                     disabled={checkingInId === m.id}
                     onClick={async () => {
+                      if (checkinLockRef.current) return;
+                      checkinLockRef.current = true;
                       setCheckingInId(m.id);
                       try {
                         const res = await manualCheckin(m);
                         if (res?.ok) setManualQuery('');
                       } finally {
+                        checkinLockRef.current = false;
                         setCheckingInId(null);
                       }
                     }}
@@ -347,11 +359,13 @@ export default function StaffViews({ activeTab, setActiveTab }) {
           saving={savingWalkin}
           fee={state.settings.dayPassFee}
           onSubmit={async () => {
+            if (walkinLockRef.current) return;
             const err = validatePersonName(walkinName, 'Guest name');
             if (err) {
               setWalkinError(err);
               return;
             }
+            walkinLockRef.current = true;
             setSavingWalkin(true);
             try {
               const res = await logWalkinPass(walkinName.trim());
@@ -363,6 +377,7 @@ export default function StaffViews({ activeTab, setActiveTab }) {
               setWalkinName('');
               setWalkinOpen(false);
             } finally {
+              walkinLockRef.current = false;
               setSavingWalkin(false);
             }
           }}
@@ -566,6 +581,7 @@ export default function StaffViews({ activeTab, setActiveTab }) {
 
   const handleMemberSave = async (e) => {
     e.preventDefault();
+    if (memberLockRef.current) return;
     setMemberError('');
     const err = firstError(
       validatePersonName(memberForm.name, 'Full name'),
@@ -579,6 +595,7 @@ export default function StaffViews({ activeTab, setActiveTab }) {
       return;
     }
 
+    memberLockRef.current = true;
     setSavingMember(true);
     try {
       const res = editingMember
@@ -591,6 +608,7 @@ export default function StaffViews({ activeTab, setActiveTab }) {
         setMemberError(res?.error || 'Failed to save member.');
       }
     } finally {
+      memberLockRef.current = false;
       setSavingMember(false);
     }
   };

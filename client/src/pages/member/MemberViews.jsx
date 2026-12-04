@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   CheckCircle2,
   CreditCard,
@@ -63,6 +63,9 @@ export default function MemberViews({ activeTab, setActiveTab }) {
   const [coachSlot, setCoachSlot] = useState('');
   const [coachNotes, setCoachNotes] = useState('');
   const [requestingCoach, setRequestingCoach] = useState(false);
+  const checkinLockRef = useRef(false);
+  const payLockRef = useRef(false);
+  const coachLockRef = useRef(false);
 
   const latestWorkout = state.workouts?.[0];
 
@@ -103,11 +106,14 @@ export default function MemberViews({ activeTab, setActiveTab }) {
   // 1. DASHBOARD & SELF CHECK-IN
   if (activeTab === 'dashboard') {
     const handleCheckin = async () => {
+      if (checkinLockRef.current) return;
+      checkinLockRef.current = true;
       setCheckingIn(true);
       try {
         const rec = await selfCheckin();
         if (rec) setPassModal(rec);
       } finally {
+        checkinLockRef.current = false;
         setCheckingIn(false);
       }
     };
@@ -297,12 +303,14 @@ export default function MemberViews({ activeTab, setActiveTab }) {
 
     const handlePaySubmit = async (e) => {
       e.preventDefault();
+      if (payLockRef.current) return;
       setPayError('');
       const err = validateReferenceNumber(refNumber);
       if (err) {
         setPayError(err);
         return;
       }
+      payLockRef.current = true;
       setPaying(true);
       try {
         const created = await submitPayment({
@@ -318,6 +326,7 @@ export default function MemberViews({ activeTab, setActiveTab }) {
         setReceiptUrl('');
         setReceiptFile(null);
       } finally {
+        payLockRef.current = false;
         setPaying(false);
       }
     };
@@ -485,7 +494,8 @@ export default function MemberViews({ activeTab, setActiveTab }) {
   if (activeTab === 'coaches') {
     const handleRequest = async (e) => {
       e.preventDefault();
-      if (!selectedTrainer) return;
+      if (!selectedTrainer || coachLockRef.current) return;
+      coachLockRef.current = true;
       setRequestingCoach(true);
       try {
         const res = await requestEnrollment({
@@ -499,6 +509,7 @@ export default function MemberViews({ activeTab, setActiveTab }) {
           setCoachNotes('');
         }
       } finally {
+        coachLockRef.current = false;
         setRequestingCoach(false);
       }
     };
@@ -671,12 +682,15 @@ function MemberWorkoutPlanner({ latestWorkout, workouts, generateWorkout, delete
   const [workoutError, setWorkoutError] = useState('');
   const [confirmWorkoutId, setConfirmWorkoutId] = useState(null);
   const [deletingWorkout, setDeletingWorkout] = useState(false);
+  const genLockRef = useRef(false);
+  const delLockRef = useRef(false);
 
   const h = Number(heightCm) / 100;
   const bmi = h > 0 ? (Number(weightKg) / (h * h)).toFixed(1) : '—';
 
   const handleGenerate = async (e) => {
     e.preventDefault();
+    if (genLockRef.current) return;
     setWorkoutError('');
     const err = firstError(
       validateNumberRange(heightCm, 'Height (cm)', { min: 100, max: 250 }),
@@ -687,11 +701,13 @@ function MemberWorkoutPlanner({ latestWorkout, workouts, generateWorkout, delete
       setWorkoutError(err);
       return;
     }
+    genLockRef.current = true;
     setIsGenerating(true);
     try {
       const plan = await generateWorkout({ heightCm, weightKg, goal, daysPerWeek });
       if (plan) setGeneratedPlan(normalizeWorkoutPayload(plan));
     } finally {
+      genLockRef.current = false;
       setIsGenerating(false);
     }
   };
@@ -913,12 +929,14 @@ function MemberWorkoutPlanner({ latestWorkout, workouts, generateWorkout, delete
         onClose={() => setConfirmWorkoutId(null)}
         loading={deletingWorkout}
         onConfirm={async () => {
-          if (!confirmWorkoutId) return;
+          if (!confirmWorkoutId || delLockRef.current) return;
+          delLockRef.current = true;
           setDeletingWorkout(true);
           try {
             await deleteWorkout(confirmWorkoutId);
             setConfirmWorkoutId(null);
           } finally {
+            delLockRef.current = false;
             setDeletingWorkout(false);
           }
         }}

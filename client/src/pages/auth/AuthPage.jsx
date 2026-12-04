@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ArrowRight, ShieldCheck, CheckCircle2 } from 'lucide-react';
 import { GoogleLogin } from '@react-oauth/google';
 import { useStore } from '../../services/useStore';
@@ -35,6 +35,7 @@ export default function AuthPage() {
   const [forgotNewPw, setForgotNewPw] = useState('');
   const [forgotConfirmPw, setForgotConfirmPw] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const submitLockRef = useRef(false);
 
   const [reg, setReg] = useState({
     name: '',
@@ -49,6 +50,7 @@ export default function AuthPage() {
 
   const handleLogin = async (e) => {
     e.preventDefault();
+    if (submitLockRef.current) return;
     setError('');
     setInfoMsg('');
     const err = validateEmail(email);
@@ -56,17 +58,20 @@ export default function AuthPage() {
       setError(err);
       return;
     }
+    submitLockRef.current = true;
     setSubmitting(true);
     try {
       const res = await login(email, password);
       if (!res.ok) setError(res.error);
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };
 
   const handleRegister = async (e) => {
     e.preventDefault();
+    if (submitLockRef.current) return;
     setError('');
     setInfoMsg('');
     const err = firstError(
@@ -82,11 +87,13 @@ export default function AuthPage() {
       setError(err);
       return;
     }
+    submitLockRef.current = true;
     setSubmitting(true);
     try {
       const res = await registerMember(reg);
       if (!res.ok) setError(res.error);
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };
