@@ -66,6 +66,7 @@ export default function AdminViews({ activeTab, setActiveTab }) {
   const [assignTarget, setAssignTarget] = useState(null);
   const [selectedTrainerId, setSelectedTrainerId] = useState('');
   const [assignNotes, setAssignNotes] = useState('');
+  const [assigning, setAssigning] = useState(false);
 
   // Personnel modal
   const [persOpen, setPersOpen] = useState(false);
@@ -261,11 +262,16 @@ export default function AdminViews({ activeTab, setActiveTab }) {
       setAssignNotes(existing?.notes || 'Assigned by System Admin');
     };
 
-    const handleAssignSubmit = (e) => {
+    const handleAssignSubmit = async (e) => {
       e.preventDefault();
       if (!assignTarget || !selectedTrainerId) return;
-      assignTrainerToMember(assignTarget.id, selectedTrainerId, assignNotes);
-      setAssignTarget(null);
+      setAssigning(true);
+      try {
+        const res = await assignTrainerToMember(assignTarget.id, selectedTrainerId, assignNotes);
+        if (res?.ok) setAssignTarget(null);
+      } finally {
+        setAssigning(false);
+      }
     };
 
     const openCreateMember = () => {
@@ -570,10 +576,12 @@ export default function AdminViews({ activeTab, setActiveTab }) {
               placeholder="e.g. Beginner strength orientation"
             />
             <div className="flex justify-end gap-2">
-              <Button variant="secondary" onClick={() => setAssignTarget(null)}>
+              <Button variant="secondary" onClick={() => setAssignTarget(null)} disabled={assigning}>
                 Cancel
               </Button>
-              <Button type="submit">Confirm Assignment</Button>
+              <Button type="submit" disabled={assigning}>
+                {assigning ? 'Assigning...' : 'Confirm Assignment'}
+              </Button>
             </div>
           </form>
         </Modal>

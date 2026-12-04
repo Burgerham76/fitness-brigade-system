@@ -62,6 +62,7 @@ export default function MemberViews({ activeTab, setActiveTab }) {
   const [selectedTrainer, setSelectedTrainer] = useState(null);
   const [coachSlot, setCoachSlot] = useState('');
   const [coachNotes, setCoachNotes] = useState('');
+  const [requestingCoach, setRequestingCoach] = useState(false);
 
   const latestWorkout = state.workouts?.[0];
 
@@ -482,17 +483,24 @@ export default function MemberViews({ activeTab, setActiveTab }) {
 
   // 3. COACHES
   if (activeTab === 'coaches') {
-    const handleRequest = (e) => {
+    const handleRequest = async (e) => {
       e.preventDefault();
       if (!selectedTrainer) return;
-      requestEnrollment({
-        trainerId: selectedTrainer.id,
-        schedule: coachSlot || 'Flexible',
-        notes: coachNotes || 'General coaching',
-      });
-      setSelectedTrainer(null);
-      setCoachSlot('');
-      setCoachNotes('');
+      setRequestingCoach(true);
+      try {
+        const res = await requestEnrollment({
+          trainerId: selectedTrainer.id,
+          schedule: coachSlot || 'Flexible',
+          notes: coachNotes || 'General coaching',
+        });
+        if (res?.ok) {
+          setSelectedTrainer(null);
+          setCoachSlot('');
+          setCoachNotes('');
+        }
+      } finally {
+        setRequestingCoach(false);
+      }
     };
 
     return (
@@ -628,10 +636,12 @@ export default function MemberViews({ activeTab, setActiveTab }) {
               />
             </div>
             <div className="flex justify-end gap-2">
-              <Button variant="secondary" onClick={() => setSelectedTrainer(null)}>
+              <Button variant="secondary" onClick={() => setSelectedTrainer(null)} disabled={requestingCoach}>
                 Cancel
               </Button>
-              <Button type="submit">Send Request</Button>
+              <Button type="submit" disabled={requestingCoach}>
+                {requestingCoach ? 'Sending...' : 'Send Request'}
+              </Button>
             </div>
           </form>
         </Modal>

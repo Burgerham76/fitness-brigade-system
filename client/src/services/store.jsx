@@ -399,8 +399,10 @@ export function StoreProvider({ children }) {
       });
       await refreshData();
       showToast('Coaching request submitted.');
+      return { ok: true };
     } catch (err) {
       showToast(err.message, 'error');
+      return { ok: false, error: err.message };
     }
   };
 
@@ -449,8 +451,10 @@ export function StoreProvider({ children }) {
       });
       await refreshData();
       showToast(`Manual check-in recorded for ${member.name}.`);
+      return { ok: true };
     } catch (err) {
       showToast(err.message, 'error');
+      return { ok: false, error: err.message };
     }
   };
 
@@ -584,8 +588,10 @@ export function StoreProvider({ children }) {
       });
       await refreshData();
       showToast('Trainer assigned to member.');
+      return { ok: true };
     } catch (err) {
       showToast(err.message, 'error');
+      return { ok: false, error: err.message };
     }
   };
 

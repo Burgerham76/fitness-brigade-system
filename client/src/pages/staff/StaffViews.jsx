@@ -33,6 +33,7 @@ export default function StaffViews({ activeTab, setActiveTab }) {
   const [walkinError, setWalkinError] = useState('');
   const [savingMember, setSavingMember] = useState(false);
   const [savingWalkin, setSavingWalkin] = useState(false);
+  const [checkingInId, setCheckingInId] = useState(null);
   const [confirmAction, setConfirmAction] = useState(null);
   const [confirming, setConfirming] = useState(false);
 
@@ -264,13 +265,19 @@ export default function StaffViews({ activeTab, setActiveTab }) {
                   </div>
                   <Button
                     size="sm"
-                    onClick={() => {
-                      manualCheckin(m);
-                      setManualQuery('');
+                    disabled={checkingInId === m.id}
+                    onClick={async () => {
+                      setCheckingInId(m.id);
+                      try {
+                        const res = await manualCheckin(m);
+                        if (res?.ok) setManualQuery('');
+                      } finally {
+                        setCheckingInId(null);
+                      }
                     }}
                   >
                     <UserCheck className="w-3.5 h-3.5" />
-                    <span>Check In</span>
+                    <span>{checkingInId === m.id ? 'Checking In...' : 'Check In'}</span>
                   </Button>
                 </div>
               ))}
