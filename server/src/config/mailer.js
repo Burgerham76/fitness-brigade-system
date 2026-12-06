@@ -4,7 +4,12 @@ let cachedTransporter = null;
 let loggedDisabled = false;
 
 export function isMailerConfigured() {
-  return Boolean(process.env.SMTP_USER?.trim() && process.env.SMTP_PASS?.trim());
+  const hasBrevo = Boolean(
+    process.env.BREVO_API_KEY?.trim() &&
+      (process.env.BREVO_SENDER_EMAIL?.trim() || process.env.SMTP_USER?.trim())
+  );
+  const hasSmtp = Boolean(process.env.SMTP_USER?.trim() && process.env.SMTP_PASS?.trim());
+  return hasBrevo || hasSmtp;
 }
 
 function buildTransporter(host, port, user, pass) {
@@ -38,15 +43,56 @@ function getTransporter() {
   return cachedTransporter;
 }
 
+async function sendViaBrevo({ to, subject, html, text }) {
+  const apiKey = process.env.BREVO_API_KEY?.trim();
+  const senderEmail = process.env.BREVO_SENDER_EMAIL?.trim() || process.env.SMTP_USER?.trim();
+  const senderName = process.env.BREVO_SENDER_NAME?.trim() || 'Fitness Brigade';
+  if (!apiKey || !senderEmail) return null;
+
+  try {
+    const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'api-key': apiKey,
+        'content-type': 'application/json',
+        accept: 'application/json',
+      },
+      body: JSON.stringify({
+        sender: { name: senderName, email: senderEmail },
+        to: [{ email: to }],
+        subject,
+        htmlContent: html,
+        textContent: text,
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      console.error(`[Mailer] Brevo error (${res.status}):`, data.message || JSON.stringify(data));
+      return { sent: false, error: data.message || `Brevo HTTP ${res.status}` };
+    }
+    return { sent: true, provider: 'brevo', messageId: data.messageId || null };
+  } catch (err) {
+    console.error('[Mailer] Brevo request error:', err.message);
+    return { sent: false, error: err.message };
+  }
+}
+
 async function sendMail({ to, subject, html, text }) {
   if (!to) return { sent: false, skipped: true };
+
+  if (process.env.BREVO_API_KEY?.trim()) {
+    const brevoRes = await sendViaBrevo({ to, subject, html, text });
+    if (brevoRes) return brevoRes;
+  }
+
   const transporter = getTransporter();
   if (!transporter) return { sent: false, skipped: true };
 
   const from = process.env.SMTP_FROM || `Fitness Brigade <${process.env.SMTP_USER}>`;
   try {
     const info = await transporter.sendMail({ from, to, subject, html, text });
-    return { sent: true, messageId: info.messageId };
+    return { sent: true, provider: 'smtp', messageId: info.messageId };
   } catch (err) {
     const host = process.env.SMTP_HOST || 'smtp.gmail.com';
     const port = Number(process.env.SMTP_PORT || 587);
@@ -54,7 +100,7 @@ async function sendMail({ to, subject, html, text }) {
       try {
         const fallback = buildTransporter(host, 465, process.env.SMTP_USER.trim(), process.env.SMTP_PASS.trim());
         const info = await fallback.sendMail({ from, to, subject, html, text });
-        return { sent: true, messageId: info.messageId };
+        return { sent: true, provider: 'smtp-465', messageId: info.messageId };
       } catch (fallbackErr) {
         console.error('[Mailer] Send error (465 fallback):', fallbackErr.message);
         return { sent: false, error: fallbackErr.message };
