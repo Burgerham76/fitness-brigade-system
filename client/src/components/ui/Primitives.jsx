@@ -55,6 +55,8 @@ export function StatusBadge({ status }) {
     ACCEPTED: 'bg-emerald-50 text-emerald-700 border-emerald-200',
     Operational: 'bg-emerald-50 text-emerald-700 border-emerald-200',
     PENDING: 'bg-amber-50 text-amber-800 border-amber-200',
+    RESERVED: 'bg-amber-50 text-amber-800 border-amber-200',
+    BOOKED: 'bg-blue-50 text-blue-700 border-blue-200',
     'Maintenance Required': 'bg-amber-50 text-amber-800 border-amber-200',
     EXPIRED: 'bg-zinc-100 text-zinc-600 border-zinc-200',
     INACTIVE: 'bg-zinc-100 text-zinc-600 border-zinc-200',
@@ -132,11 +134,35 @@ export function ConfirmModal({
   confirmLabel = 'Confirm',
   variant = 'danger',
   loading = false,
+  requireReason = false,
+  reasonLabel = 'Reason',
+  reasonPlaceholder = 'Provide a clear reason...',
+  reasonValue = '',
+  onReasonChange,
+  reasonError = '',
 }) {
   return (
     <Modal open={open} onClose={onClose} title={title} maxWidth="max-w-md">
-      <div className="space-y-5">
+      <div className="space-y-4">
         <p className="text-sm text-zinc-600 leading-relaxed">{message}</p>
+        {requireReason && (
+          <div>
+            <label htmlFor="confirm-reason" className="block text-xs font-semibold text-zinc-700 mb-1.5">
+              {reasonLabel}
+            </label>
+            <textarea
+              id="confirm-reason"
+              rows={3}
+              value={reasonValue}
+              onChange={(e) => onReasonChange?.(e.target.value)}
+              placeholder={reasonPlaceholder}
+              className="w-full p-3 text-sm bg-white border border-zinc-200 rounded-lg focus:outline-none focus:border-[#0A0A0A]"
+            />
+            {reasonError && (
+              <p className="mt-1.5 text-xs font-medium text-[#CC0000]">{reasonError}</p>
+            )}
+          </div>
+        )}
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose} disabled={loading}>
             Cancel

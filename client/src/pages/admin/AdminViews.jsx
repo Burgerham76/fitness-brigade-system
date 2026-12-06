@@ -21,6 +21,7 @@ import {
   validateNonEmptyText,
   validateNumberRange,
   validateOptionalUrl,
+  validatePassword,
   validatePersonName,
   validatePhone,
 } from '../../utils/validators';
@@ -59,6 +60,7 @@ export default function AdminViews({ activeTab, setActiveTab }) {
     emergencyContactName: '',
     emergencyContactPhone: '',
     plan: 'Monthly',
+    newPassword: '',
   });
 
   // Member + Assign Trainer modal
@@ -290,6 +292,7 @@ export default function AdminViews({ activeTab, setActiveTab }) {
         emergencyContactName: '',
         emergencyContactPhone: '',
         plan: 'Monthly',
+        newPassword: '',
       });
       setMemberModalOpen(true);
     };
@@ -305,6 +308,7 @@ export default function AdminViews({ activeTab, setActiveTab }) {
         emergencyContactName: m.emergencyContactName || '',
         emergencyContactPhone: m.emergencyContactPhone || '',
         plan: m.plan || 'Monthly',
+        newPassword: '',
       });
       setMemberModalOpen(true);
     };
@@ -313,10 +317,14 @@ export default function AdminViews({ activeTab, setActiveTab }) {
       e.preventDefault();
       if (actionLockRef.current) return;
       setMemberError('');
+      const hasNewPw = Boolean(editingMember && memberForm.newPassword?.length > 0);
       const err = firstError(
         validatePersonName(memberForm.name, 'Full name'),
+        validateEmail(memberForm.email),
         validatePhone(memberForm.phone, 'Phone number', { required: false }),
-        !editingMember ? validateEmail(memberForm.email) : null
+        validatePersonName(memberForm.emergencyContactName, 'Emergency contact name', { required: false }),
+        validatePhone(memberForm.emergencyContactPhone, 'Emergency contact phone', { required: false }),
+        hasNewPw ? validatePassword(memberForm.newPassword, 'New password') : null
       );
       if (err) {
         setMemberError(err);
@@ -325,9 +333,13 @@ export default function AdminViews({ activeTab, setActiveTab }) {
       actionLockRef.current = true;
       setSavingMember(true);
       try {
+        const { newPassword, ...rest } = memberForm;
+        const payload = editingMember
+          ? { ...rest, ...(hasNewPw ? { newPassword } : {}) }
+          : rest;
         const res = editingMember
-          ? await updateMember(editingMember.id, memberForm)
-          : await createMember(memberForm);
+          ? await updateMember(editingMember.id, payload)
+          : await createMember(payload);
         if (res?.ok) setMemberModalOpen(false);
         else setMemberError(res?.error || 'Failed to save member.');
       } finally {
@@ -507,7 +519,7 @@ export default function AdminViews({ activeTab, setActiveTab }) {
           onClose={() => setMemberModalOpen(false)}
           title={editingMember ? `Edit Member — ${editingMember.name}` : 'Create Member Account'}
         >
-          <form onSubmit={handleMemberSave} className="space-y-3.5">
+          <form onSubmit={handleMemberSave} noValidate className="space-y-3.5">
             {memberError && (
               <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-[#CC0000]">
                 {memberError}
@@ -533,10 +545,29 @@ export default function AdminViews({ activeTab, setActiveTab }) {
               id="am-email"
               type="email"
               required
-              disabled={!!editingMember}
               value={memberForm.email}
               onChange={(e) => setMemberForm({ ...memberForm, email: e.target.value })}
             />
+            <InputField
+              label="Home Address"
+              id="am-addr"
+              value={memberForm.address}
+              onChange={(e) => setMemberForm({ ...memberForm, address: e.target.value })}
+            />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <InputField
+                label="Emergency Contact"
+                id="am-ec-name"
+                value={memberForm.emergencyContactName}
+                onChange={(e) => setMemberForm({ ...memberForm, emergencyContactName: e.target.value })}
+              />
+              <InputField
+                label="Emergency Phone"
+                id="am-ec-phone"
+                value={memberForm.emergencyContactPhone}
+                onChange={(e) => setMemberForm({ ...memberForm, emergencyContactPhone: e.target.value })}
+              />
+            </div>
             <SelectField
               label="Plan"
               id="am-plan"
@@ -544,8 +575,24 @@ export default function AdminViews({ activeTab, setActiveTab }) {
               onChange={(e) => setMemberForm({ ...memberForm, plan: e.target.value })}
             >
               <option value="Monthly">Monthly</option>
+              <option value="Quarterly">Quarterly</option>
               <option value="Yearly">Yearly</option>
             </SelectField>
+            {editingMember && (
+              <div>
+                <InputField
+                  label="Reset Password (optional)"
+                  id="am-password"
+                  type="password"
+                  value={memberForm.newPassword}
+                  onChange={(e) => setMemberForm({ ...memberForm, newPassword: e.target.value })}
+                  placeholder="Leave blank to keep current password"
+                />
+                <p className="mt-1 text-[11px] text-zinc-500">
+                  If setting a new password: min. 8 chars, 1 uppercase letter, and 1 special character.
+                </p>
+              </div>
+            )}
             <div className="flex justify-end gap-2 pt-2">
               <Button variant="secondary" onClick={() => setMemberModalOpen(false)} disabled={savingMember}>
                 Cancel
@@ -1142,6 +1189,7 @@ function SystemSettingsPanel({ initialSettings, onSave }) {
     setSettingsError('');
     const err = firstError(
       validateNumberRange(settingsForm.monthlyFee, 'Monthly fee', { min: 1, max: 1000000 }),
+      validateNumberRange(settingsForm.quarterlyFee ?? 4000, 'Quarterly fee', { min: 1, max: 1000000 }),
       validateNumberRange(settingsForm.yearlyFee, 'Yearly fee', { min: 1, max: 1000000 }),
       validateNumberRange(settingsForm.dayPassFee, 'Walk-in pass fee', { min: 1, max: 1000000 }),
       validatePhone(settingsForm.gcashNumber, 'GCash number', { required: true }),
@@ -1159,6 +1207,7 @@ function SystemSettingsPanel({ initialSettings, onSave }) {
       const res = await onSave({
         ...settingsForm,
         monthlyFee: Number(settingsForm.monthlyFee),
+        quarterlyFee: Number(settingsForm.quarterlyFee ?? 4000),
         yearlyFee: Number(settingsForm.yearlyFee),
         dayPassFee: Number(settingsForm.dayPassFee),
       });
@@ -1181,16 +1230,23 @@ function SystemSettingsPanel({ initialSettings, onSave }) {
         </div>
       )}
 
-      <form onSubmit={handleSaveSettings} className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <form onSubmit={handleSaveSettings} noValidate className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <Card className="p-6 space-y-4">
           <h3 className="text-sm font-bold text-[#0A0A0A]">Membership & Day Pass Pricing (₱)</h3>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <InputField
               label="Monthly Fee"
               id="set-monthly"
               type="number"
               value={settingsForm.monthlyFee}
               onChange={(e) => setSettingsForm({ ...settingsForm, monthlyFee: e.target.value })}
+            />
+            <InputField
+              label="Quarterly Fee"
+              id="set-quarterly"
+              type="number"
+              value={settingsForm.quarterlyFee ?? 4000}
+              onChange={(e) => setSettingsForm({ ...settingsForm, quarterlyFee: e.target.value })}
             />
             <InputField
               label="Yearly Fee"

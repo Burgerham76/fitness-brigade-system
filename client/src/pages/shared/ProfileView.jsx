@@ -4,6 +4,7 @@ import { useStore } from '../../services/useStore';
 import { Button, Card, InputField, PageHeader, StatusBadge } from '../../components/ui/Primitives';
 import {
   firstError,
+  validateEmail,
   validateOptionalUrl,
   validatePassword,
   validatePersonName,
@@ -14,6 +15,7 @@ export default function ProfileView() {
   const { currentUser, updateProfile, changePassword } = useStore();
   const [form, setForm] = useState({
     name: currentUser?.name || '',
+    email: currentUser?.email || '',
     phone: currentUser?.phone || '',
     address: currentUser?.address || '',
     emergencyContactName: currentUser?.emergencyContactName || '',
@@ -38,6 +40,7 @@ export default function ProfileView() {
     setProfileError('');
     const err = firstError(
       validatePersonName(form.name, 'Full name'),
+      currentUser?.role === 'MEMBER' ? validateEmail(form.email) : null,
       validatePhone(form.phone, 'Phone number', { required: false }),
       currentUser?.role === 'MEMBER'
         ? firstError(
@@ -56,6 +59,7 @@ export default function ProfileView() {
     try {
       const res = await updateProfile({
         name: form.name.trim(),
+        ...(currentUser?.role === 'MEMBER' ? { email: form.email.trim() } : {}),
         phone: form.phone.trim(),
         address: form.address.trim(),
         emergencyContactName: form.emergencyContactName.trim(),
@@ -143,7 +147,7 @@ export default function ProfileView() {
                 {profileError}
               </div>
             )}
-            <form onSubmit={handleProfileSubmit} className="space-y-4">
+            <form onSubmit={handleProfileSubmit} noValidate className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <InputField
                   label="Full Name"
@@ -162,6 +166,14 @@ export default function ProfileView() {
 
               {currentUser?.role === 'MEMBER' && (
                 <>
+                  <InputField
+                    label="Email Address"
+                    id="prof-email"
+                    type="email"
+                    required
+                    value={form.email}
+                    onChange={(e) => setForm({ ...form, email: e.target.value })}
+                  />
                   <InputField
                     label="Home Address"
                     id="prof-address"
@@ -235,7 +247,7 @@ export default function ProfileView() {
               </div>
             )}
 
-            <form onSubmit={handlePasswordSubmit} className="space-y-4">
+            <form onSubmit={handlePasswordSubmit} noValidate className="space-y-4">
               {!isGoogleOnly && (
                 <InputField
                   label="Current Password"
@@ -249,7 +261,7 @@ export default function ProfileView() {
               )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <InputField
-                  label="New Password (min. 6 characters)"
+                  label="New Password (8+ chars, 1 uppercase, 1 special)"
                   id="pw-new"
                   type={showPw ? 'text' : 'password'}
                   required

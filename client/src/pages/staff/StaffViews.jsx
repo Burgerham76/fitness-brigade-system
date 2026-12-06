@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Check, Eye, Pencil, Plus, Search, Trash2, UserCheck, X } from 'lucide-react';
+import { Check, Eye, Plus, Search, Trash2, UserCheck, X } from 'lucide-react';
 import { useStore } from '../../services/useStore';
 import { getDaysRemaining, getTodayIsoDate } from '../../utils/dates';
 import {
@@ -17,7 +17,7 @@ import TrainerSchedulesMatrix from '../shared/TrainerSchedulesMatrix';
 import { firstError, validateEmail, validatePersonName, validatePhone } from '../../utils/validators';
 
 export default function StaffViews({ activeTab, setActiveTab }) {
-  const { state, logWalkinPass, manualCheckin, verifyPayment, createMember, updateMember, deleteMember } = useStore();
+  const { state, logWalkinPass, manualCheckin, verifyPayment, createMember, deleteMember } = useStore();
 
   const [attFilter, setAttFilter] = useState('ALL');
   const [walkinOpen, setWalkinOpen] = useState(false);
@@ -26,9 +26,8 @@ export default function StaffViews({ activeTab, setActiveTab }) {
   const [rosterQuery, setRosterQuery] = useState('');
   const [receiptPreview, setReceiptPreview] = useState(null);
 
-  // Create / Edit Member modal state
+  // Create Member modal state (Staff cannot edit personal info of existing members)
   const [memberModalOpen, setMemberModalOpen] = useState(false);
-  const [editingMember, setEditingMember] = useState(null);
   const [memberError, setMemberError] = useState('');
   const [walkinError, setWalkinError] = useState('');
   const [savingMember, setSavingMember] = useState(false);
@@ -36,23 +35,48 @@ export default function StaffViews({ activeTab, setActiveTab }) {
   const [checkingInId, setCheckingInId] = useState(null);
   const [confirmAction, setConfirmAction] = useState(null);
   const [confirming, setConfirming] = useState(false);
+  const [confirmReason, setConfirmReason] = useState('');
+  const [confirmReasonErr, setConfirmReasonErr] = useState('');
   const walkinLockRef = useRef(false);
   const memberLockRef = useRef(false);
   const confirmLockRef = useRef(false);
   const checkinLockRef = useRef(false);
 
+  const openConfirmAction = (action) => {
+    setConfirmReason('');
+    setConfirmReasonErr('');
+    setConfirmAction(action);
+  };
+
   const runConfirmAction = async () => {
     if (!confirmAction || confirmLockRef.current) return;
+    if (confirmAction.type === 'verifyPayment' && confirmAction.decision === 'REJECTED') {
+      const reason = confirmReason.trim();
+      if (reason.length < 3) {
+        setConfirmReasonErr('Please provide a reason for rejecting this payment (min. 3 characters).');
+        return;
+      }
+    }
     confirmLockRef.current = true;
     setConfirming(true);
     try {
       if (confirmAction.type === 'verifyPayment') {
-        await verifyPayment(confirmAction.paymentId, confirmAction.decision);
+        const res = await verifyPayment(
+          confirmAction.paymentId,
+          confirmAction.decision,
+          confirmAction.decision === 'REJECTED' ? confirmReason.trim() : ''
+        );
+        if (!res?.ok) {
+          setConfirmReasonErr(res?.error || 'Action failed.');
+          return;
+        }
         if (receiptPreview?.id === confirmAction.paymentId) setReceiptPreview(null);
       } else if (confirmAction.type === 'archiveMember') {
         await deleteMember(confirmAction.memberId);
       }
       setConfirmAction(null);
+      setConfirmReason('');
+      setConfirmReasonErr('');
     } finally {
       confirmLockRef.current = false;
       setConfirming(false);
@@ -62,13 +86,26 @@ export default function StaffViews({ activeTab, setActiveTab }) {
   const confirmModalEl = (
     <ConfirmModal
       open={!!confirmAction}
-      onClose={() => setConfirmAction(null)}
+      onClose={() => {
+        setConfirmAction(null);
+        setConfirmReason('');
+        setConfirmReasonErr('');
+      }}
       onConfirm={runConfirmAction}
       loading={confirming}
       variant={confirmAction?.variant || 'danger'}
       title={confirmAction?.title}
       message={confirmAction?.message}
       confirmLabel={confirmAction?.confirmLabel}
+      requireReason={confirmAction?.decision === 'REJECTED'}
+      reasonLabel="Reason for Rejection"
+      reasonPlaceholder="e.g. Receipt image is unreadable or reference number does not match..."
+      reasonValue={confirmReason}
+      onReasonChange={(v) => {
+        setConfirmReason(v);
+        if (confirmReasonErr) setConfirmReasonErr('');
+      }}
+      reasonError={confirmReasonErr}
     />
   );
   const [memberForm, setMemberForm] = useState({
@@ -164,7 +201,7 @@ export default function StaffViews({ activeTab, setActiveTab }) {
                       size="sm"
                       className="w-full"
                       onClick={() =>
-                        setConfirmAction({
+                        openConfirmAction({
                           type: 'verifyPayment',
                           paymentId: p.id,
                           decision: 'VERIFIED',
@@ -424,6 +461,9 @@ export default function StaffViews({ activeTab, setActiveTab }) {
                     </td>
                     <td className="px-6 py-3.5">
                       <StatusBadge status={p.status} />
+                      {p.status === 'REJECTED' && p.rejectionReason && (
+                        <p className="mt-1 text-xs text-[#CC0000] max-w-xs">{p.rejectionReason}</p>
+                      )}
                     </td>
                     <td className="px-6 py-3.5 text-right">
                       <div className="inline-flex items-center gap-2">
@@ -438,7 +478,7 @@ export default function StaffViews({ activeTab, setActiveTab }) {
                             <Button
                               size="sm"
                               onClick={() =>
-                                setConfirmAction({
+                                openConfirmAction({
                                   type: 'verifyPayment',
                                   paymentId: p.id,
                                   decision: 'VERIFIED',
@@ -456,13 +496,13 @@ export default function StaffViews({ activeTab, setActiveTab }) {
                               size="sm"
                               variant="danger"
                               onClick={() =>
-                                setConfirmAction({
+                                openConfirmAction({
                                   type: 'verifyPayment',
                                   paymentId: p.id,
                                   decision: 'REJECTED',
                                   variant: 'danger',
                                   title: 'Reject Payment',
-                                  message: `Reject ${p.memberName}'s payment submission (Ref: ${p.referenceNumber})? The member will be notified to re-submit.`,
+                                  message: `Reject ${p.memberName}'s payment submission (Ref: ${p.referenceNumber})? The member will be notified with your reason.`,
                                   confirmLabel: 'Reject Payment',
                                 })
                               }
@@ -499,7 +539,7 @@ export default function StaffViews({ activeTab, setActiveTab }) {
                   <Button
                     variant="danger"
                     onClick={() =>
-                      setConfirmAction({
+                      openConfirmAction({
                         type: 'verifyPayment',
                         paymentId: receiptPreview.id,
                         decision: 'REJECTED',
@@ -514,7 +554,7 @@ export default function StaffViews({ activeTab, setActiveTab }) {
                   </Button>
                   <Button
                     onClick={() =>
-                      setConfirmAction({
+                      openConfirmAction({
                         type: 'verifyPayment',
                         paymentId: receiptPreview.id,
                         decision: 'VERIFIED',
@@ -550,7 +590,6 @@ export default function StaffViews({ activeTab, setActiveTab }) {
   );
 
   const openCreateMember = () => {
-    setEditingMember(null);
     setMemberError('');
     setMemberForm({
       name: '',
@@ -564,21 +603,6 @@ export default function StaffViews({ activeTab, setActiveTab }) {
     setMemberModalOpen(true);
   };
 
-  const openEditMember = (m) => {
-    setEditingMember(m);
-    setMemberError('');
-    setMemberForm({
-      name: m.name || '',
-      email: m.email || '',
-      phone: m.phone || '',
-      address: m.address || '',
-      emergencyContactName: m.emergencyContactName || '',
-      emergencyContactPhone: m.emergencyContactPhone || '',
-      plan: m.plan || 'Monthly',
-    });
-    setMemberModalOpen(true);
-  };
-
   const handleMemberSave = async (e) => {
     e.preventDefault();
     if (memberLockRef.current) return;
@@ -586,7 +610,7 @@ export default function StaffViews({ activeTab, setActiveTab }) {
     const err = firstError(
       validatePersonName(memberForm.name, 'Full name'),
       validatePhone(memberForm.phone, 'Phone number', { required: false }),
-      !editingMember ? validateEmail(memberForm.email) : null,
+      validateEmail(memberForm.email),
       validatePersonName(memberForm.emergencyContactName, 'Emergency contact name', { required: false }),
       validatePhone(memberForm.emergencyContactPhone, 'Emergency contact phone', { required: false })
     );
@@ -598,14 +622,11 @@ export default function StaffViews({ activeTab, setActiveTab }) {
     memberLockRef.current = true;
     setSavingMember(true);
     try {
-      const res = editingMember
-        ? await updateMember(editingMember.id, memberForm)
-        : await createMember(memberForm);
-
+      const res = await createMember(memberForm);
       if (res?.ok) {
         setMemberModalOpen(false);
       } else {
-        setMemberError(res?.error || 'Failed to save member.');
+        setMemberError(res?.error || 'Failed to create member.');
       }
     } finally {
       memberLockRef.current = false;
@@ -617,7 +638,7 @@ export default function StaffViews({ activeTab, setActiveTab }) {
     <div className="space-y-6">
       <PageHeader
         title="Member Roster"
-        subtitle="Create member accounts, update contact details, and monitor subscription status."
+        subtitle="Create new member accounts and monitor subscription status. Only System Admin or the member can edit personal details."
         action={
           <Button onClick={openCreateMember}>
             <Plus className="w-4 h-4" />
@@ -665,31 +686,22 @@ export default function StaffViews({ activeTab, setActiveTab }) {
                     <StatusBadge status={m.status} />
                   </td>
                   <td className="px-6 py-3.5 text-right">
-                    <div className="inline-flex items-center gap-1.5">
-                      <button
-                        onClick={() => openEditMember(m)}
-                        className="p-1.5 rounded-lg text-zinc-500 hover:text-[#0A0A0A] hover:bg-zinc-100 transition cursor-pointer"
-                        aria-label="Edit member"
-                      >
-                        <Pencil className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={() =>
-                          setConfirmAction({
-                            type: 'archiveMember',
-                            memberId: m.id,
-                            variant: 'danger',
-                            title: 'Archive Member',
-                            message: `Archive ${m.name} (${m.email})? They will be removed from the active roster and blocked from signing in, while preserving payment and attendance history.`,
-                            confirmLabel: 'Archive Member',
-                          })
-                        }
-                        className="p-1.5 rounded-lg text-zinc-400 hover:text-[#CC0000] hover:bg-red-50 transition cursor-pointer"
-                        aria-label="Archive member"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
+                    <button
+                      onClick={() =>
+                        openConfirmAction({
+                          type: 'archiveMember',
+                          memberId: m.id,
+                          variant: 'danger',
+                          title: 'Archive Member',
+                          message: `Archive ${m.name} (${m.email})? They will be removed from the active roster and blocked from signing in, while preserving payment and attendance history.`,
+                          confirmLabel: 'Archive Member',
+                        })
+                      }
+                      className="p-1.5 rounded-lg text-zinc-400 hover:text-[#CC0000] hover:bg-red-50 transition cursor-pointer"
+                      aria-label="Archive member"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
                   </td>
                 </tr>
               ))}
@@ -701,14 +713,10 @@ export default function StaffViews({ activeTab, setActiveTab }) {
       <Modal
         open={memberModalOpen}
         onClose={() => setMemberModalOpen(false)}
-        title={editingMember ? `Edit Member — ${editingMember.name}` : 'Create Member Account'}
-        subtitle={
-          editingMember
-            ? 'Update member contact details and plan.'
-            : 'Generates a temporary password and sends login credentials via email.'
-        }
+        title="Create Member Account"
+        subtitle="Generates a temporary password and sends login credentials via email."
       >
-        <form onSubmit={handleMemberSave} className="space-y-3.5">
+        <form onSubmit={handleMemberSave} noValidate className="space-y-3.5">
           {memberError && (
             <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-[#CC0000]">
               {memberError}
@@ -734,7 +742,6 @@ export default function StaffViews({ activeTab, setActiveTab }) {
             id="m-email"
             type="email"
             required
-            disabled={!!editingMember}
             value={memberForm.email}
             onChange={(e) => setMemberForm({ ...memberForm, email: e.target.value })}
           />
@@ -765,6 +772,7 @@ export default function StaffViews({ activeTab, setActiveTab }) {
             onChange={(e) => setMemberForm({ ...memberForm, plan: e.target.value })}
           >
             <option value="Monthly">Monthly</option>
+            <option value="Quarterly">Quarterly</option>
             <option value="Yearly">Yearly</option>
           </SelectField>
           <div className="flex justify-end gap-2 pt-2">
@@ -772,7 +780,7 @@ export default function StaffViews({ activeTab, setActiveTab }) {
               Cancel
             </Button>
             <Button type="submit" disabled={savingMember}>
-              {savingMember ? 'Saving...' : editingMember ? 'Save Changes' : 'Create Account'}
+              {savingMember ? 'Creating...' : 'Create Account'}
             </Button>
           </div>
         </form>

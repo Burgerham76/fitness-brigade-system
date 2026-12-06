@@ -5,7 +5,13 @@ import { RECEIPTS_BUCKET, supabase } from '../config/supabase.js';
 import { requireRole, verifyToken } from '../middleware/auth.js';
 import { sanitizeUser } from './auth.js';
 import { sendPaymentStatusEmail } from '../config/mailer.js';
-import { firstError, validateOptionalUrl, validateReferenceNumber } from '../utils/validators.js';
+import {
+  firstError,
+  normalizePlan,
+  validateNonEmptyText,
+  validateOptionalUrl,
+  validateReferenceNumber,
+} from '../utils/validators.js';
 
 const router = Router();
 const upload = multer({
@@ -48,8 +54,13 @@ router.post('/', verifyToken, requireRole('MEMBER'), upload.single('receipt'), a
     }
 
     const settings = await prisma.systemSetting.findUnique({ where: { id: 1 } });
-    const chosenPlan = plan === 'Yearly' ? 'Yearly' : 'Monthly';
-    const amount = chosenPlan === 'Yearly' ? (settings?.yearlyFee ?? 15000) : (settings?.monthlyFee ?? 1500);
+    const chosenPlan = normalizePlan(plan);
+    const amount =
+      chosenPlan === 'Yearly'
+        ? (settings?.yearlyFee ?? 15000)
+        : chosenPlan === 'Quarterly'
+          ? (settings?.quarterlyFee ?? 4000)
+          : (settings?.monthlyFee ?? 1500);
 
     let finalReceiptUrl = bodyReceiptUrl?.trim() || null;
 
@@ -100,11 +111,19 @@ router.post('/', verifyToken, requireRole('MEMBER'), upload.single('receipt'), a
 // PATCH /api/payments/:id/verify — Staff or Admin approves/rejects (with stacked renewal days)
 router.patch('/:id/verify', verifyToken, requireRole('STAFF', 'ADMIN'), async (req, res) => {
   try {
-    const { decision } = req.body; // 'VERIFIED' | 'REJECTED'
+    const { decision, rejectionReason } = req.body; // 'VERIFIED' | 'REJECTED'
     if (decision !== 'VERIFIED' && decision !== 'REJECTED') {
       return res.status(400).json({ error: 'Invalid verification decision.' });
     }
 
+    if (decision === 'REJECTED') {
+      const reasonErr = validateNonEmptyText(rejectionReason, 'Rejection reason', { min: 3, max: 300 });
+      if (reasonErr) {
+        return res.status(400).json({ error: reasonErr });
+      }
+    }
+
+    const trimmedReason = decision === 'REJECTED' ? rejectionReason.trim() : null;
     const payment = await prisma.payment.findUnique({ where: { id: req.params.id } });
     if (!payment || payment.status !== 'PENDING') {
       return res.status(404).json({ error: 'Pending payment not found.' });
@@ -117,13 +136,14 @@ router.patch('/:id/verify', verifyToken, requireRole('STAFF', 'ADMIN'), async (r
           status: decision,
           verifiedAt: new Date(),
           verifiedBy: `${req.user.name} (${req.user.role})`,
+          rejectionReason: trimmedReason,
         },
       });
 
       let updatedMember = null;
       if (decision === 'VERIFIED') {
         const member = await tx.user.findUnique({ where: { id: payment.userId } });
-        const daysToAdd = payment.plan === 'Yearly' ? 365 : 30;
+        const daysToAdd = payment.plan === 'Yearly' ? 365 : payment.plan === 'Quarterly' ? 90 : 30;
         const now = new Date();
         const hasRemaining =
           member?.status === 'ACTIVE' && member?.membershipEnd && member.membershipEnd > now;
@@ -151,7 +171,7 @@ router.patch('/:id/verify', verifyToken, requireRole('STAFF', 'ADMIN'), async (r
           data: {
             userId: payment.userId,
             title: 'Payment Rejected',
-            message: `Your payment (${payment.referenceNumber}) could not be verified. Please re-submit a clear receipt.`,
+            message: `Your payment (${payment.referenceNumber}) was rejected. Reason: ${trimmedReason}`,
           },
         });
       }
@@ -169,6 +189,7 @@ router.patch('/:id/verify', verifyToken, requireRole('STAFF', 'ADMIN'), async (r
         plan: payment.plan,
         amount: payment.amount,
         referenceNumber: payment.referenceNumber,
+        rejectionReason: trimmedReason,
         membershipEnd: targetMember.membershipEnd
           ? targetMember.membershipEnd.toISOString().split('T')[0]
           : null,

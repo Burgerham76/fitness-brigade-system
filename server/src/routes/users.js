@@ -7,6 +7,7 @@ import { sanitizeUser } from './auth.js';
 import { sendAccountCredentialsEmail } from '../config/mailer.js';
 import {
   firstError,
+  normalizePlan,
   validateEmail,
   validateOptionalUrl,
   validatePassword,
@@ -91,7 +92,7 @@ router.post('/members', verifyToken, requireRole('STAFF', 'ADMIN'), async (req, 
         passwordHash,
         role: 'MEMBER',
         status: 'PENDING',
-        plan: plan === 'Yearly' ? 'Yearly' : 'Monthly',
+        plan: normalizePlan(plan),
         avatar: getInitials(name),
         phone: phone?.trim() || '',
         address: address?.trim() || '',
@@ -114,19 +115,31 @@ router.post('/members', verifyToken, requireRole('STAFF', 'ADMIN'), async (req, 
   }
 });
 
-// PATCH /api/users/members/:id — Staff & Admin
-router.patch('/members/:id', verifyToken, requireRole('STAFF', 'ADMIN'), async (req, res) => {
+// PATCH /api/users/members/:id — System Admin only
+router.patch('/members/:id', verifyToken, requireRole('ADMIN'), async (req, res) => {
   try {
-    const { name, phone, address, emergencyContactName, emergencyContactPhone, plan } = req.body;
+    const {
+      name,
+      email,
+      phone,
+      address,
+      emergencyContactName,
+      emergencyContactPhone,
+      plan,
+      newPassword,
+    } = req.body;
+    const hasNewPassword = newPassword !== undefined && String(newPassword).length > 0;
     const validationError = firstError(
       name !== undefined ? validatePersonName(name, 'Full name') : null,
+      email !== undefined ? validateEmail(email) : null,
       phone !== undefined ? validatePhone(phone, 'Phone number', { required: false }) : null,
       emergencyContactName !== undefined
         ? validatePersonName(emergencyContactName, 'Emergency contact name', { required: false })
         : null,
       emergencyContactPhone !== undefined
         ? validatePhone(emergencyContactPhone, 'Emergency contact phone', { required: false })
-        : null
+        : null,
+      hasNewPassword ? validatePassword(String(newPassword), 'New password') : null
     );
     if (validationError) {
       return res.status(400).json({ error: validationError });
@@ -135,15 +148,39 @@ router.patch('/members/:id', verifyToken, requireRole('STAFF', 'ADMIN'), async (
     if (!target || target.isDeleted || target.role !== 'MEMBER') {
       return res.status(404).json({ error: 'Active member not found.' });
     }
+
+    let nextEmail;
+    if (email !== undefined) {
+      const normalizedEmail = email.trim().toLowerCase();
+      if (normalizedEmail !== target.email) {
+        const dup = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+        if (dup && dup.id !== target.id) {
+          return res.status(409).json({ error: 'Email is already registered to another account.' });
+        }
+        nextEmail = normalizedEmail;
+      }
+    }
+
+    const passwordUpdates = hasNewPassword
+      ? {
+          passwordHash: await bcrypt.hash(String(newPassword), 10),
+          resetTokenHash: null,
+          resetTokenExpiresAt: null,
+          authProvider: target.authProvider === 'GOOGLE' ? 'LOCAL_AND_GOOGLE' : target.authProvider,
+        }
+      : {};
+
     const updated = await prisma.user.update({
       where: { id: req.params.id },
       data: {
         ...(name !== undefined ? { name: name.trim(), avatar: getInitials(name) } : {}),
+        ...(nextEmail ? { email: nextEmail } : {}),
         ...(phone !== undefined ? { phone: phone.trim() } : {}),
         ...(address !== undefined ? { address: address.trim() } : {}),
         ...(emergencyContactName !== undefined ? { emergencyContactName: emergencyContactName.trim() } : {}),
         ...(emergencyContactPhone !== undefined ? { emergencyContactPhone: emergencyContactPhone.trim() } : {}),
-        ...(plan !== undefined ? { plan: plan === 'Yearly' ? 'Yearly' : 'Monthly' } : {}),
+        ...(plan !== undefined ? { plan: normalizePlan(plan) } : {}),
+        ...passwordUpdates,
       },
     });
     res.json({ member: sanitizeUser(updated) });

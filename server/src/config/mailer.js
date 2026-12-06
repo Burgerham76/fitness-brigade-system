@@ -3,6 +3,22 @@ import nodemailer from 'nodemailer';
 let cachedTransporter = null;
 let loggedDisabled = false;
 
+export function isMailerConfigured() {
+  return Boolean(process.env.SMTP_USER?.trim() && process.env.SMTP_PASS?.trim());
+}
+
+function buildTransporter(host, port, user, pass) {
+  return nodemailer.createTransport({
+    host,
+    port,
+    secure: port === 465,
+    auth: { user, pass },
+    connectionTimeout: 8000,
+    greetingTimeout: 8000,
+    socketTimeout: 10000,
+  });
+}
+
 function getTransporter() {
   const user = process.env.SMTP_USER?.trim();
   const pass = process.env.SMTP_PASS?.trim();
@@ -16,12 +32,8 @@ function getTransporter() {
 
   if (!cachedTransporter) {
     const port = Number(process.env.SMTP_PORT || 587);
-    cachedTransporter = nodemailer.createTransport({
-      host: process.env.SMTP_HOST || 'smtp.gmail.com',
-      port,
-      secure: port === 465,
-      auth: { user, pass },
-    });
+    const host = process.env.SMTP_HOST || 'smtp.gmail.com';
+    cachedTransporter = buildTransporter(host, port, user, pass);
   }
   return cachedTransporter;
 }
@@ -31,11 +43,23 @@ async function sendMail({ to, subject, html, text }) {
   const transporter = getTransporter();
   if (!transporter) return { sent: false, skipped: true };
 
+  const from = process.env.SMTP_FROM || `Fitness Brigade <${process.env.SMTP_USER}>`;
   try {
-    const from = process.env.SMTP_FROM || `Fitness Brigade <${process.env.SMTP_USER}>`;
     const info = await transporter.sendMail({ from, to, subject, html, text });
     return { sent: true, messageId: info.messageId };
   } catch (err) {
+    const host = process.env.SMTP_HOST || 'smtp.gmail.com';
+    const port = Number(process.env.SMTP_PORT || 587);
+    if (host.includes('gmail.com') && port === 587) {
+      try {
+        const fallback = buildTransporter(host, 465, process.env.SMTP_USER.trim(), process.env.SMTP_PASS.trim());
+        const info = await fallback.sendMail({ from, to, subject, html, text });
+        return { sent: true, messageId: info.messageId };
+      } catch (fallbackErr) {
+        console.error('[Mailer] Send error (465 fallback):', fallbackErr.message);
+        return { sent: false, error: fallbackErr.message };
+      }
+    }
     console.error('[Mailer] Send error:', err.message);
     return { sent: false, error: err.message };
   }
@@ -82,15 +106,25 @@ export function sendAccountCredentialsEmail({ to, name, role, tempPassword }) {
   });
 }
 
-export function sendPaymentStatusEmail({ to, name, decision, plan, amount, referenceNumber, membershipEnd }) {
+export function sendPaymentStatusEmail({
+  to,
+  name,
+  decision,
+  plan,
+  amount,
+  referenceNumber,
+  membershipEnd,
+  rejectionReason,
+}) {
   const approved = decision === 'VERIFIED';
   const subject = approved
     ? `Payment Verified — ${plan} Membership Active`
     : `Payment Submission Rejected (${referenceNumber})`;
 
+  const reasonLine = rejectionReason ? `\nReason: ${rejectionReason}` : '';
   const text = approved
     ? `Hi ${name},\n\nYour ${plan} payment (₱${amount}, Ref: ${referenceNumber}) has been VERIFIED.\nYour membership is now ACTIVE until ${membershipEnd}.\n\n— Fitness Brigade Gym Management`
-    : `Hi ${name},\n\nYour ${plan} payment submission (Ref: ${referenceNumber}) could not be verified and was marked REJECTED.\nPlease upload a clear receipt screenshot and valid reference number under Pay Online.\n\n— Fitness Brigade Gym Management`;
+    : `Hi ${name},\n\nYour ${plan} payment submission (Ref: ${referenceNumber}) could not be verified and was marked REJECTED.${reasonLine}\nPlease upload a clear receipt screenshot and valid reference number under Pay Online.\n\n— Fitness Brigade Gym Management`;
 
   const html = approved
     ? `
@@ -109,8 +143,9 @@ export function sendPaymentStatusEmail({ to, name, decision, plan, amount, refer
         <h2 style="margin:0 0 12px;color:#CC0000">Payment Receipt Rejected</h2>
         <p style="color:#52525b;font-size:14px;line-height:1.6">
           Hi ${name}, your <strong>${plan}</strong> submission (Ref: <code>${referenceNumber}</code>) could not be verified.
-          Please re-submit a clear receipt screenshot and valid reference number in the Payments tab.
         </p>
+        ${rejectionReason ? `<p style="background:#fef2f2;border:1px solid #fecaca;padding:10px 12px;border-radius:8px;color:#991b1b;font-size:13px"><strong>Reason:</strong> ${rejectionReason}</p>` : ''}
+        <p style="color:#52525b;font-size:13px">Please re-submit a clear receipt screenshot and valid reference number in the Payments tab.</p>
       </div>
     `;
 

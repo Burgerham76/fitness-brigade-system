@@ -4,6 +4,7 @@ import { StoreContext } from './useStore';
 
 const DEFAULT_SETTINGS = {
   monthlyFee: 1500,
+  quarterlyFee: 4000,
   yearlyFee: 15000,
   dayPassFee: 200,
   gcashName: 'FITNESS BRIGADE GYM CORP',
@@ -27,6 +28,7 @@ export function StoreProvider({ children }) {
     attendance: [],
     payments: [],
     trainerSchedules: {},
+    bookedSlots: {},
     enrollments: [],
     notifications: [],
     workouts: [],
@@ -132,6 +134,7 @@ export function StoreProvider({ children }) {
           settings: settingsRes?.settings || DEFAULT_SETTINGS,
           notifications: notifRes?.notifications || [],
           trainerSchedules: schedRes?.schedules || {},
+          bookedSlots: schedRes?.bookedSlots || {},
           enrollments: enrRes?.enrollments || [],
           equipment: eqRes?.equipment || [],
           attendance: attRes?.attendance || [],
@@ -458,19 +461,24 @@ export function StoreProvider({ children }) {
     }
   };
 
-  const verifyPayment = async (paymentId, decision) => {
+  const verifyPayment = async (paymentId, decision, rejectionReason = '') => {
     try {
       await apiFetch(`/payments/${paymentId}/verify`, {
         method: 'PATCH',
-        body: { decision },
+        body: {
+          decision,
+          ...(decision === 'REJECTED' ? { rejectionReason } : {}),
+        },
       });
       await refreshData();
       showToast(
         decision === 'VERIFIED' ? 'Payment verified & membership activated.' : 'Payment rejected.',
         decision === 'VERIFIED' ? 'success' : 'error'
       );
+      return { ok: true };
     } catch (err) {
       showToast(err.message, 'error');
+      return { ok: false, error: err.message };
     }
   };
 
@@ -551,16 +559,21 @@ export function StoreProvider({ children }) {
     }
   };
 
-  const respondEnrollment = async (enrollmentId, decision) => {
+  const respondEnrollment = async (enrollmentId, decision, rejectionReason = '') => {
     try {
       await apiFetch(`/coaching/enrollments/${enrollmentId}/respond`, {
         method: 'PATCH',
-        body: { decision },
+        body: {
+          decision,
+          ...(decision === 'REJECTED' ? { rejectionReason } : {}),
+        },
       });
       await refreshData();
       showToast(decision === 'ACCEPTED' ? 'Client accepted to your roster.' : 'Request declined.');
+      return { ok: true };
     } catch (err) {
       showToast(err.message, 'error');
+      return { ok: false, error: err.message };
     }
   };
 

@@ -299,7 +299,12 @@ export default function MemberViews({ activeTab, setActiveTab }) {
 
   // 2. PAY ONLINE
   if (activeTab === 'payments') {
-    const selectedAmount = payPlan === 'Yearly' ? settings.yearlyFee : settings.monthlyFee;
+    const selectedAmount =
+      payPlan === 'Yearly'
+        ? settings.yearlyFee
+        : payPlan === 'Quarterly'
+          ? (settings.quarterlyFee ?? 4000)
+          : settings.monthlyFee;
 
     const handlePaySubmit = async (e) => {
       e.preventDefault();
@@ -386,6 +391,7 @@ export default function MemberViews({ activeTab, setActiveTab }) {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <SelectField label="Select Plan" id="pay-plan" value={payPlan} onChange={(e) => setPayPlan(e.target.value)}>
                   <option value="Monthly">Monthly — ₱{settings.monthlyFee.toLocaleString()}</option>
+                  <option value="Quarterly">Quarterly — ₱{(settings.quarterlyFee ?? 4000).toLocaleString()}</option>
                   <option value="Yearly">Yearly — ₱{settings.yearlyFee.toLocaleString()}</option>
                 </SelectField>
                 <SelectField label="Payment Channel" id="pay-method" value={payMethod} onChange={(e) => setPayMethod(e.target.value)}>
@@ -478,6 +484,9 @@ export default function MemberViews({ activeTab, setActiveTab }) {
                       <td className="px-6 py-3.5 font-mono-num font-semibold">₱{Number(p.amount).toLocaleString()}</td>
                       <td className="px-6 py-3.5">
                         <StatusBadge status={p.status} />
+                        {p.status === 'REJECTED' && p.rejectionReason && (
+                          <p className="mt-1 text-xs text-[#CC0000] max-w-xs">{p.rejectionReason}</p>
+                        )}
                       </td>
                     </tr>
                   ))
@@ -492,15 +501,36 @@ export default function MemberViews({ activeTab, setActiveTab }) {
 
   // 3. COACHES
   if (activeTab === 'coaches') {
+    const buildTrainerSlots = (trainerId, sched) => {
+      const bookedList = state.bookedSlots?.[trainerId] || [];
+      const findBooking = (slotLabel) =>
+        bookedList.find((b) => String(b.schedule || '').trim().toLowerCase() === slotLabel.toLowerCase())?.status || null;
+
+      const dayOrder = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+      const slots = [];
+      for (const d of dayOrder) {
+        for (const hr of sched[d] || []) {
+          const label = `${d} ${hr}`;
+          slots.push({ label, day: d, hour: hr, bookingStatus: findBooking(label) });
+        }
+      }
+      if (slots.length === 0) {
+        for (const label of ['Morning (8:00 AM)', 'Afternoon (2:00 PM)', 'Evening (6:00 PM)']) {
+          slots.push({ label, day: null, hour: null, bookingStatus: findBooking(label) });
+        }
+      }
+      return slots;
+    };
+
     const handleRequest = async (e) => {
       e.preventDefault();
-      if (!selectedTrainer || coachLockRef.current) return;
+      if (!selectedTrainer || !coachSlot || coachLockRef.current) return;
       coachLockRef.current = true;
       setRequestingCoach(true);
       try {
         const res = await requestEnrollment({
           trainerId: selectedTrainer.id,
-          schedule: coachSlot || 'Flexible',
+          schedule: coachSlot,
           notes: coachNotes || 'General coaching',
         });
         if (res?.ok) {
@@ -514,11 +544,16 @@ export default function MemberViews({ activeTab, setActiveTab }) {
       }
     };
 
+    const modalTrainerSlots = selectedTrainer
+      ? buildTrainerSlots(selectedTrainer.id, state.trainerSchedules[selectedTrainer.id] || {})
+      : [];
+    const hasOpenModalSlot = modalTrainerSlots.some((s) => !s.bookingStatus);
+
     return (
       <div className="space-y-6">
         <PageHeader
           title="Coaches & Instructors"
-          subtitle="Browse trainer availability and send a coaching request without flooding staff inboxes."
+          subtitle="Browse trainer availability, Reserved/Booked slots, and submit a coaching request."
         />
 
         {activeCoach && (
@@ -532,7 +567,7 @@ export default function MemberViews({ activeTab, setActiveTab }) {
                   Active Coach: {activeCoach.trainerName}
                 </p>
                 <p className="text-xs text-zinc-600">
-                  {activeCoach.assignedBy === 'ADMIN' ? 'Assigned by System Admin' : `Requested slot: ${activeCoach.schedule}`}
+                  {activeCoach.assignedBy === 'ADMIN' ? 'Assigned by System Admin' : `Booked slot: ${activeCoach.schedule}`}
                 </p>
               </div>
             </div>
@@ -553,8 +588,10 @@ export default function MemberViews({ activeTab, setActiveTab }) {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {trainers.map((t) => {
             const sched = state.trainerSchedules[t.id] || {};
-            const days = Object.keys(sched).filter((d) => sched[d]?.length > 0);
+            const slots = buildTrainerSlots(t.id, sched);
+            const openSlots = slots.filter((s) => !s.bookingStatus);
             const enrollment = myEnrollments.find((e) => e.trainerId === t.id && (e.status === 'PENDING' || e.status === 'ACCEPTED'));
+            const lastDeclined = myEnrollments.find((e) => e.trainerId === t.id && e.status === 'REJECTED');
 
             return (
               <Card key={t.id} interactive className="p-6 flex flex-col justify-between">
@@ -569,48 +606,57 @@ export default function MemberViews({ activeTab, setActiveTab }) {
                         <p className="text-xs text-zinc-500">{t.specialty || 'Personal Training'}</p>
                       </div>
                     </div>
-                    {enrollment && <StatusBadge status={enrollment.status} />}
+                    {enrollment && <StatusBadge status={enrollment.status === 'PENDING' ? 'RESERVED' : 'BOOKED'} />}
                   </div>
 
                   <div className="mt-4 pt-4 border-t border-zinc-100">
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 mb-2">
-                      Weekly Availability
+                      Weekly Slots ({openSlots.length} available)
                     </p>
-                    {days.length === 0 ? (
-                      <p className="text-xs text-zinc-400">No schedule published yet.</p>
-                    ) : (
-                      <div className="flex flex-wrap gap-1.5">
-                        {days.map((d) => (
-                          <span
-                            key={d}
-                            className="px-2.5 py-1 rounded-md bg-zinc-100 text-zinc-700 text-xs font-medium"
-                          >
-                            {d.slice(0, 3)}:{' '}
-                            {sched[d].length === 1
-                              ? sched[d][0]
-                              : `${sched[d][0]}–${sched[d][sched[d].length - 1]}`}
-                          </span>
-                        ))}
-                      </div>
-                    )}
+                    <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+                      {slots.map((s) => (
+                        <span
+                          key={s.label}
+                          className={`px-2 py-1 rounded-md text-[11px] font-medium border ${
+                            s.bookingStatus === 'Booked'
+                              ? 'bg-blue-50 text-blue-700 border-blue-200'
+                              : s.bookingStatus === 'Reserved'
+                                ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                : 'bg-zinc-50 text-zinc-700 border-zinc-200'
+                          }`}
+                        >
+                          {s.day ? `${s.day.slice(0, 3)} ${s.hour}` : s.label}
+                          {s.bookingStatus ? ` · ${s.bookingStatus}` : ''}
+                        </span>
+                      ))}
+                    </div>
                   </div>
+
+                  {!enrollment && lastDeclined?.rejectionReason && (
+                    <div className="mt-3 p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-[#CC0000]">
+                      <span className="font-semibold">Previous request declined ({lastDeclined.schedule}):</span>{' '}
+                      {lastDeclined.rejectionReason}
+                    </div>
+                  )}
                 </div>
 
                 <div className="mt-5">
                   <Button
                     variant={enrollment ? 'secondary' : 'primary'}
                     className="w-full"
-                    disabled={!!enrollment}
+                    disabled={!!enrollment || openSlots.length === 0}
                     onClick={() => {
                       setSelectedTrainer(t);
-                      setCoachSlot(days[0] ? `${days[0]} ${sched[days[0]][0]}` : 'Morning');
+                      setCoachSlot(openSlots[0]?.label || '');
                     }}
                   >
                     {enrollment
                       ? enrollment.status === 'ACCEPTED'
-                        ? 'Currently Assigned'
-                        : 'Request Pending'
-                      : 'Request Coaching'}
+                        ? 'Booked (Active Coach)'
+                        : `Reserved (${enrollment.schedule})`
+                      : openSlots.length === 0
+                        ? 'Fully Booked'
+                        : 'Request Coaching'}
                   </Button>
                 </div>
               </Card>
@@ -625,14 +671,21 @@ export default function MemberViews({ activeTab, setActiveTab }) {
           subtitle={selectedTrainer?.specialty}
         >
           <form onSubmit={handleRequest} className="space-y-4">
-            <InputField
+            <SelectField
               label="Preferred Schedule"
               id="coach-slot"
               required
               value={coachSlot}
               onChange={(e) => setCoachSlot(e.target.value)}
-              placeholder="e.g. Monday 9:00 AM"
-            />
+            >
+              {!hasOpenModalSlot && <option value="">No open slots available</option>}
+              {modalTrainerSlots.map((s) => (
+                <option key={s.label} value={s.label} disabled={!!s.bookingStatus}>
+                  {s.label}
+                  {s.bookingStatus ? ` (${s.bookingStatus})` : ' (Available)'}
+                </option>
+              ))}
+            </SelectField>
             <div>
               <label htmlFor="coach-notes" className="block text-xs font-semibold text-zinc-700 mb-1.5">
                 Fitness Goals / Notes
@@ -650,7 +703,7 @@ export default function MemberViews({ activeTab, setActiveTab }) {
               <Button variant="secondary" onClick={() => setSelectedTrainer(null)} disabled={requestingCoach}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={requestingCoach}>
+              <Button type="submit" disabled={requestingCoach || !coachSlot}>
                 {requestingCoach ? 'Sending...' : 'Send Request'}
               </Button>
             </div>

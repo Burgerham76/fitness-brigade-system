@@ -4,10 +4,12 @@ import bcrypt from 'bcryptjs';
 import { OAuth2Client } from 'google-auth-library';
 import prisma from '../config/prisma.js';
 import { signToken, syncMemberExpiry, verifyToken } from '../middleware/auth.js';
-import { sendPasswordResetEmail, sendWelcomeEmail } from '../config/mailer.js';
+import { isMailerConfigured, sendPasswordResetEmail, sendWelcomeEmail } from '../config/mailer.js';
 import {
   firstError,
+  normalizePlan,
   validateEmail,
+  validateMiddleName,
   validateOptionalUrl,
   validatePassword,
   validatePersonName,
@@ -42,6 +44,9 @@ router.post('/register', async (req, res) => {
   try {
     const {
       name,
+      firstName,
+      middleName,
+      lastName,
       email,
       password,
       phone,
@@ -51,8 +56,19 @@ router.post('/register', async (req, res) => {
       plan,
     } = req.body;
 
+    const usingSplitName = firstName !== undefined || lastName !== undefined;
+    const composedName = usingSplitName
+      ? [firstName, middleName, lastName].map((p) => String(p ?? '').trim()).filter(Boolean).join(' ')
+      : String(name ?? '').trim();
+
     const validationError = firstError(
-      validatePersonName(name, 'Full name'),
+      usingSplitName
+        ? firstError(
+            validatePersonName(firstName, 'First name'),
+            validateMiddleName(middleName, 'Middle name'),
+            validatePersonName(lastName, 'Last name')
+          )
+        : validatePersonName(name, 'Full name'),
       validateEmail(email),
       validatePassword(password),
       validatePhone(phone, 'Phone number', { required: false }),
@@ -77,13 +93,13 @@ router.post('/register', async (req, res) => {
     const passwordHash = await bcrypt.hash(password, 10);
     const user = await prisma.user.create({
       data: {
-        name: name.trim(),
+        name: composedName,
         email: normalizedEmail,
         passwordHash,
         role: 'MEMBER',
         status: 'PENDING',
-        plan: plan === 'Yearly' ? 'Yearly' : 'Monthly',
-        avatar: getInitials(name),
+        plan: normalizePlan(plan),
+        avatar: getInitials(composedName),
         phone: phone?.trim() || '',
         address: address?.trim() || '',
         emergencyContactName: emergencyContactName?.trim() || '',
@@ -229,6 +245,12 @@ router.post('/google', async (req, res) => {
 // POST /api/auth/forgot-password — Generate 6-digit reset code & send email
 router.post('/forgot-password', async (req, res) => {
   try {
+    if (!isMailerConfigured()) {
+      return res.status(503).json({
+        error: 'Password reset email service is not configured on the server. Contact System Admin.',
+      });
+    }
+
     const emailErr = validateEmail(req.body.email);
     if (emailErr) {
       return res.status(400).json({ error: emailErr });
@@ -247,16 +269,21 @@ router.post('/forgot-password', async (req, res) => {
         data: { resetTokenHash, resetTokenExpiresAt },
       });
 
-      sendPasswordResetEmail({
+      const mailRes = await sendPasswordResetEmail({
         to: user.email,
         name: user.name,
         resetCode,
         expiresMinutes: 15,
-      }).catch(() => {});
+      });
+      if (!mailRes?.sent) {
+        return res.status(502).json({
+          error: 'Unable to send password reset email right now. Please try again in a moment.',
+        });
+      }
     }
 
     return res.json({
-      message: 'If an active account matches that email, a 6-digit reset code has been sent.',
+      message: 'If an active account matches that email, a 6-digit reset code has been sent (check Spam/Junk too).',
     });
   } catch (err) {
     console.error('Forgot password error:', err);
@@ -324,10 +351,12 @@ router.get('/me', verifyToken, (req, res) => {
 // PATCH /api/auth/profile
 router.patch('/profile', verifyToken, async (req, res) => {
   try {
-    const { name, phone, address, emergencyContactName, emergencyContactPhone, specialty, contactLink } = req.body;
+    const { name, email, phone, address, emergencyContactName, emergencyContactPhone, specialty, contactLink } = req.body;
+    const canEditEmail = email !== undefined && req.user.role === 'MEMBER';
 
     const validationError = firstError(
       name !== undefined ? validatePersonName(name, 'Full name') : null,
+      canEditEmail ? validateEmail(email) : null,
       phone !== undefined ? validatePhone(phone, 'Phone number', { required: false }) : null,
       emergencyContactName !== undefined
         ? validatePersonName(emergencyContactName, 'Emergency contact name', { required: false })
@@ -343,10 +372,23 @@ router.patch('/profile', verifyToken, async (req, res) => {
       return res.status(400).json({ error: validationError });
     }
 
+    let nextEmail;
+    if (canEditEmail) {
+      const normalizedEmail = email.trim().toLowerCase();
+      if (normalizedEmail !== req.user.email) {
+        const dup = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+        if (dup && dup.id !== req.user.id) {
+          return res.status(409).json({ error: 'That email address is already registered to another account.' });
+        }
+        nextEmail = normalizedEmail;
+      }
+    }
+
     const updated = await prisma.user.update({
       where: { id: req.user.id },
       data: {
         ...(name !== undefined ? { name: name.trim(), avatar: getInitials(name) } : {}),
+        ...(nextEmail ? { email: nextEmail } : {}),
         ...(phone !== undefined ? { phone: phone.trim() } : {}),
         ...(address !== undefined ? { address: address.trim() } : {}),
         ...(emergencyContactName !== undefined ? { emergencyContactName: emergencyContactName.trim() } : {}),

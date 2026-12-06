@@ -141,6 +141,7 @@ router.put('/settings', verifyToken, requireRole('ADMIN'), async (req, res) => {
   try {
     const {
       monthlyFee,
+      quarterlyFee,
       yearlyFee,
       dayPassFee,
       gcashName,
@@ -155,6 +156,7 @@ router.put('/settings', verifyToken, requireRole('ADMIN'), async (req, res) => {
 
     const validationError = firstError(
       monthlyFee !== undefined ? validateNumberRange(monthlyFee, 'Monthly fee', { min: 1, max: 1000000 }) : null,
+      quarterlyFee !== undefined ? validateNumberRange(quarterlyFee, 'Quarterly fee', { min: 1, max: 1000000 }) : null,
       yearlyFee !== undefined ? validateNumberRange(yearlyFee, 'Yearly fee', { min: 1, max: 1000000 }) : null,
       dayPassFee !== undefined ? validateNumberRange(dayPassFee, 'Day pass fee', { min: 1, max: 1000000 }) : null,
       promoDiscountPercent !== undefined
@@ -173,6 +175,7 @@ router.put('/settings', verifyToken, requireRole('ADMIN'), async (req, res) => {
       where: { id: 1 },
       data: {
         ...(monthlyFee !== undefined ? { monthlyFee: Number(monthlyFee) } : {}),
+        ...(quarterlyFee !== undefined ? { quarterlyFee: Number(quarterlyFee) } : {}),
         ...(yearlyFee !== undefined ? { yearlyFee: Number(yearlyFee) } : {}),
         ...(dayPassFee !== undefined ? { dayPassFee: Number(dayPassFee) } : {}),
         ...(gcashName !== undefined ? { gcashName } : {}),

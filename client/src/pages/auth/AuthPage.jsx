@@ -5,13 +5,41 @@ import { useStore } from '../../services/useStore';
 import { Button, InputField, SelectField } from '../../components/ui/Primitives';
 import {
   firstError,
+  getPasswordChecks,
   validateEmail,
+  validateMiddleName,
   validatePassword,
   validatePersonName,
   validatePhone,
 } from '../../utils/validators';
 
 const HAS_GOOGLE_OAUTH = Boolean(import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim());
+
+function PasswordRulesHint({ password }) {
+  const checks = getPasswordChecks(password);
+  const rules = [
+    { ok: checks.minLength, label: '8+ chars' },
+    { ok: checks.hasUpper, label: '1 uppercase (A-Z)' },
+    { ok: checks.hasSpecial, label: '1 special char (!@#$...)' },
+  ];
+  return (
+    <div className="mt-1.5 flex flex-wrap gap-1.5">
+      {rules.map((r) => (
+        <span
+          key={r.label}
+          className={`px-2 py-0.5 rounded text-[11px] font-medium border ${
+            r.ok
+              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+              : 'bg-zinc-50 text-zinc-500 border-zinc-200'
+          }`}
+        >
+          {r.ok ? '✓ ' : '• '}
+          {r.label}
+        </span>
+      ))}
+    </div>
+  );
+}
 
 export default function AuthPage() {
   const {
@@ -38,7 +66,9 @@ export default function AuthPage() {
   const submitLockRef = useRef(false);
 
   const [reg, setReg] = useState({
-    name: '',
+    firstName: '',
+    middleName: '',
+    lastName: '',
     email: '',
     password: '',
     phone: '',
@@ -75,7 +105,9 @@ export default function AuthPage() {
     setError('');
     setInfoMsg('');
     const err = firstError(
-      validatePersonName(reg.name, 'Full name'),
+      validatePersonName(reg.firstName, 'First name'),
+      validateMiddleName(reg.middleName, 'Middle name'),
+      validatePersonName(reg.lastName, 'Last name'),
       validatePhone(reg.phone, 'Phone number', { required: true }),
       validateEmail(reg.email),
       validatePassword(reg.password),
@@ -87,10 +119,14 @@ export default function AuthPage() {
       setError(err);
       return;
     }
+    const fullName = [reg.firstName, reg.middleName, reg.lastName]
+      .map((p) => p.trim())
+      .filter(Boolean)
+      .join(' ');
     submitLockRef.current = true;
     setSubmitting(true);
     try {
-      const res = await registerMember(reg);
+      const res = await registerMember({ ...reg, name: fullName });
       if (!res.ok) setError(res.error);
     } finally {
       submitLockRef.current = false;
@@ -197,7 +233,9 @@ export default function AuthPage() {
         </div>
 
         <div className="relative z-10 flex items-center justify-between text-xs text-zinc-500 border-t border-zinc-800 pt-5">
-          <span>Monthly ₱{state.settings.monthlyFee.toLocaleString()} · Yearly ₱{state.settings.yearlyFee.toLocaleString()}</span>
+          <span>
+            Monthly ₱{state.settings.monthlyFee.toLocaleString()} · Quarterly ₱{(state.settings.quarterlyFee ?? 4000).toLocaleString()} · Yearly ₱{state.settings.yearlyFee.toLocaleString()}
+          </span>
           <span className="flex items-center gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5 text-zinc-400" />
             Role-Protected Access
@@ -266,7 +304,7 @@ export default function AuthPage() {
             )}
 
             {mode === 'login' ? (
-              <form onSubmit={handleLogin} className="mt-6 space-y-4">
+              <form onSubmit={handleLogin} noValidate className="mt-6 space-y-4">
                 <InputField
                   label="Email Address"
                   id="login-email"
@@ -311,7 +349,10 @@ export default function AuthPage() {
               </form>
             ) : mode === 'forgot' ? (
               forgotStep === 1 ? (
-                <form onSubmit={handleForgotRequest} className="mt-6 space-y-4">
+                <form onSubmit={handleForgotRequest} noValidate className="mt-6 space-y-4">
+                  <p className="text-xs text-zinc-500">
+                    Enter your registered email address. If an active account matches, we will send a 6-digit verification code (check Spam/Junk if not in Inbox).
+                  </p>
                   <InputField
                     label="Account Email Address"
                     id="forgot-email"
@@ -338,7 +379,7 @@ export default function AuthPage() {
                   </button>
                 </form>
               ) : (
-                <form onSubmit={handleForgotConfirm} className="mt-6 space-y-4">
+                <form onSubmit={handleForgotConfirm} noValidate className="mt-6 space-y-4">
                   <InputField
                     label="Email Address"
                     id="reset-email"
@@ -355,15 +396,18 @@ export default function AuthPage() {
                     onChange={(e) => setForgotCode(e.target.value)}
                     placeholder="123456"
                   />
-                  <InputField
-                    label="New Password (min. 6 characters)"
-                    id="reset-new-pw"
-                    type="password"
-                    required
-                    value={forgotNewPw}
-                    onChange={(e) => setForgotNewPw(e.target.value)}
-                    placeholder="••••••••"
-                  />
+                  <div>
+                    <InputField
+                      label="New Password (8+ chars, 1 uppercase, 1 special)"
+                      id="reset-new-pw"
+                      type="password"
+                      required
+                      value={forgotNewPw}
+                      onChange={(e) => setForgotNewPw(e.target.value)}
+                      placeholder="••••••••"
+                    />
+                    <PasswordRulesHint password={forgotNewPw} />
+                  </div>
                   <InputField
                     label="Confirm New Password"
                     id="reset-confirm-pw"
@@ -390,16 +434,33 @@ export default function AuthPage() {
                 </form>
               )
             ) : (
-              <form onSubmit={handleRegister} className="mt-6 space-y-3.5">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <form onSubmit={handleRegister} noValidate className="mt-6 space-y-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <InputField
-                    label="Full Name"
-                    id="reg-name"
+                    label="First Name"
+                    id="reg-first-name"
                     required
-                    value={reg.name}
-                    onChange={(e) => setReg({ ...reg, name: e.target.value })}
-                    placeholder="Juan dela Cruz"
+                    value={reg.firstName}
+                    onChange={(e) => setReg({ ...reg, firstName: e.target.value })}
+                    placeholder="Juan"
                   />
+                  <InputField
+                    label="Middle Name"
+                    id="reg-middle-name"
+                    value={reg.middleName}
+                    onChange={(e) => setReg({ ...reg, middleName: e.target.value })}
+                    placeholder="Optional"
+                  />
+                  <InputField
+                    label="Last Name"
+                    id="reg-last-name"
+                    required
+                    value={reg.lastName}
+                    onChange={(e) => setReg({ ...reg, lastName: e.target.value })}
+                    placeholder="Dela Cruz"
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <InputField
                     label="Phone Number"
                     id="reg-phone"
@@ -408,25 +469,28 @@ export default function AuthPage() {
                     onChange={(e) => setReg({ ...reg, phone: e.target.value })}
                     placeholder="0917-000-0000"
                   />
+                  <InputField
+                    label="Email Address"
+                    id="reg-email"
+                    type="email"
+                    required
+                    value={reg.email}
+                    onChange={(e) => setReg({ ...reg, email: e.target.value })}
+                    placeholder="juan@email.com"
+                  />
                 </div>
-                <InputField
-                  label="Email Address"
-                  id="reg-email"
-                  type="email"
-                  required
-                  value={reg.email}
-                  onChange={(e) => setReg({ ...reg, email: e.target.value })}
-                  placeholder="juan@email.com"
-                />
-                <InputField
-                  label="Password"
-                  id="reg-password"
-                  type="password"
-                  required
-                  value={reg.password}
-                  onChange={(e) => setReg({ ...reg, password: e.target.value })}
-                  placeholder="Create a password"
-                />
+                <div>
+                  <InputField
+                    label="Password (8+ chars, 1 uppercase, 1 special)"
+                    id="reg-password"
+                    type="password"
+                    required
+                    value={reg.password}
+                    onChange={(e) => setReg({ ...reg, password: e.target.value })}
+                    placeholder="e.g. Brigade!2026"
+                  />
+                  <PasswordRulesHint password={reg.password} />
+                </div>
                 <InputField
                   label="Home Address"
                   id="reg-address"
@@ -460,6 +524,7 @@ export default function AuthPage() {
                   onChange={(e) => setReg({ ...reg, plan: e.target.value })}
                 >
                   <option value="Monthly">Monthly — ₱{state.settings.monthlyFee.toLocaleString()}</option>
+                  <option value="Quarterly">Quarterly — ₱{(state.settings.quarterlyFee ?? 4000).toLocaleString()}</option>
                   <option value="Yearly">Yearly — ₱{state.settings.yearlyFee.toLocaleString()}</option>
                 </SelectField>
                 <Button type="submit" className="w-full" size="lg" disabled={submitting}>

@@ -10,17 +10,39 @@ export default function TrainerViews({ activeTab, setActiveTab }) {
   const [sessionForm, setSessionForm] = useState({ schedule: '', notes: '' });
   const [confirmAction, setConfirmAction] = useState(null);
   const [confirming, setConfirming] = useState(false);
+  const [confirmReason, setConfirmReason] = useState('');
+  const [confirmReasonErr, setConfirmReasonErr] = useState('');
   const [savingSession, setSavingSession] = useState(false);
   const confirmLockRef = useRef(false);
   const sessionLockRef = useRef(false);
 
+  const openConfirmAction = (action) => {
+    setConfirmReason('');
+    setConfirmReasonErr('');
+    setConfirmAction(action);
+  };
+
   const handleConfirmEnrollment = async () => {
     if (!confirmAction || confirmLockRef.current) return;
+    if (confirmAction.decision === 'REJECTED' && confirmReason.trim().length < 3) {
+      setConfirmReasonErr('Please provide a reason for declining this request (min. 3 characters).');
+      return;
+    }
     confirmLockRef.current = true;
     setConfirming(true);
     try {
-      await respondEnrollment(confirmAction.id, confirmAction.decision);
+      const res = await respondEnrollment(
+        confirmAction.id,
+        confirmAction.decision,
+        confirmAction.decision === 'REJECTED' ? confirmReason.trim() : ''
+      );
+      if (!res?.ok) {
+        setConfirmReasonErr(res?.error || 'Failed to update request.');
+        return;
+      }
       setConfirmAction(null);
+      setConfirmReason('');
+      setConfirmReasonErr('');
     } finally {
       confirmLockRef.current = false;
       setConfirming(false);
@@ -30,7 +52,11 @@ export default function TrainerViews({ activeTab, setActiveTab }) {
   const confirmModalEl = (
     <ConfirmModal
       open={!!confirmAction}
-      onClose={() => setConfirmAction(null)}
+      onClose={() => {
+        setConfirmAction(null);
+        setConfirmReason('');
+        setConfirmReasonErr('');
+      }}
       onConfirm={handleConfirmEnrollment}
       loading={confirming}
       variant={confirmAction?.decision === 'ACCEPTED' ? 'primary' : 'danger'}
@@ -38,9 +64,18 @@ export default function TrainerViews({ activeTab, setActiveTab }) {
       message={
         confirmAction?.decision === 'ACCEPTED'
           ? `Accept ${confirmAction?.memberName} onto your active coaching roster and share your direct contact link?`
-          : `Decline the coaching request from ${confirmAction?.memberName}?`
+          : `Decline the coaching request from ${confirmAction?.memberName}? Your reason will be shared with the member.`
       }
       confirmLabel={confirmAction?.decision === 'ACCEPTED' ? 'Accept Client' : 'Decline Request'}
+      requireReason={confirmAction?.decision === 'REJECTED'}
+      reasonLabel="Reason for Declining"
+      reasonPlaceholder="e.g. Requested slot is full or unavailable..."
+      reasonValue={confirmReason}
+      onReasonChange={(v) => {
+        setConfirmReason(v);
+        if (confirmReasonErr) setConfirmReasonErr('');
+      }}
+      reasonError={confirmReasonErr}
     />
   );
 
@@ -96,7 +131,7 @@ export default function TrainerViews({ activeTab, setActiveTab }) {
                       <Button
                         size="sm"
                         onClick={() =>
-                          setConfirmAction({
+                          openConfirmAction({
                             id: r.id,
                             decision: 'ACCEPTED',
                             memberName: r.memberName,
@@ -109,7 +144,7 @@ export default function TrainerViews({ activeTab, setActiveTab }) {
                         size="sm"
                         variant="danger"
                         onClick={() =>
-                          setConfirmAction({
+                          openConfirmAction({
                             id: r.id,
                             decision: 'REJECTED',
                             memberName: r.memberName,
@@ -198,6 +233,9 @@ export default function TrainerViews({ activeTab, setActiveTab }) {
                       <td className="px-6 py-3.5 text-xs text-zinc-500 max-w-xs">{r.notes || '—'}</td>
                       <td className="px-6 py-3.5">
                         <StatusBadge status={r.status} />
+                        {r.status === 'REJECTED' && r.rejectionReason && (
+                          <p className="mt-1 text-xs text-[#CC0000] max-w-xs">{r.rejectionReason}</p>
+                        )}
                       </td>
                       <td className="px-6 py-3.5 text-right">
                         {r.status === 'PENDING' && (
@@ -205,7 +243,7 @@ export default function TrainerViews({ activeTab, setActiveTab }) {
                             <Button
                               size="sm"
                               onClick={() =>
-                                setConfirmAction({
+                                openConfirmAction({
                                   id: r.id,
                                   decision: 'ACCEPTED',
                                   memberName: r.memberName,
@@ -219,7 +257,7 @@ export default function TrainerViews({ activeTab, setActiveTab }) {
                               size="sm"
                               variant="danger"
                               onClick={() =>
-                                setConfirmAction({
+                                openConfirmAction({
                                   id: r.id,
                                   decision: 'REJECTED',
                                   memberName: r.memberName,

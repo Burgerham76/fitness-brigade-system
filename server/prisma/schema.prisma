@@ -92,6 +92,7 @@ model Payment {
   status          PaymentStatus @default(PENDING)
   verifiedBy      String?
   verifiedAt      DateTime?
+  rejectionReason String?
   dateSubmitted   DateTime      @default(now())
   createdAt       DateTime      @default(now())
 }
@@ -128,9 +129,10 @@ model CoachingEnrollment {
   schedule      String
   status        EnrollmentStatus @default(PENDING)
   assignedBy    AssignmentSource @default(MEMBER_REQUEST)
-  notes         String?
-  contactLink   String?
-  isDeleted     Boolean          @default(false)
+  notes           String?
+  contactLink     String?
+  rejectionReason String?
+  isDeleted       Boolean          @default(false)
   endedAt       DateTime?
   dateSubmitted DateTime         @default(now())
   updatedAt     DateTime         @updatedAt
@@ -154,6 +156,7 @@ model Equipment {
 model SystemSetting {
   id                   Int      @id @default(1)
   monthlyFee           Int      @default(1500)
+  quarterlyFee         Int      @default(4000)
   yearlyFee            Int      @default(15000)
   dayPassFee           Int      @default(200)
   gcashName            String   @default("FITNESS BRIGADE GYM CORP")

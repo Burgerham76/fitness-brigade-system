@@ -1,12 +1,28 @@
 const NAME_REGEX = /^[A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ\s'.-]{1,79}$/;
+const MIDDLE_NAME_REGEX = /^[A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ\s'.-]{0,39}$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const REF_REGEX = /^[A-Za-z0-9][A-Za-z0-9\-_.\s]{3,49}$/;
+
+export const ALLOWED_MEMBERSHIP_PLANS = ['Monthly', 'Quarterly', 'Yearly'];
+
+export function normalizePlan(plan) {
+  return ALLOWED_MEMBERSHIP_PLANS.includes(plan) ? plan : 'Monthly';
+}
 
 export function validatePersonName(value, fieldLabel = 'Name', { required = true } = {}) {
   const s = String(value ?? '').trim();
   if (!s) return required ? `${fieldLabel} is required.` : null;
   if (!NAME_REGEX.test(s)) {
     return `${fieldLabel} must be 2–80 characters and contain letters only (spaces, hyphens, apostrophes, and periods allowed).`;
+  }
+  return null;
+}
+
+export function validateMiddleName(value, fieldLabel = 'Middle name') {
+  const s = String(value ?? '').trim();
+  if (!s) return null;
+  if (!MIDDLE_NAME_REGEX.test(s)) {
+    return `${fieldLabel} must be 1–40 characters and contain letters only (spaces, hyphens, apostrophes, and periods allowed).`;
   }
   return null;
 }
@@ -34,17 +50,30 @@ export function validateEmail(value, { required = true } = {}) {
   const s = String(value ?? '').trim().toLowerCase();
   if (!s) return required ? 'Email address is required.' : null;
   if (s.length > 254 || !EMAIL_REGEX.test(s)) {
-    return 'Please enter a valid email address.';
+    return 'Please enter a valid email address (e.g. name@domain.com).';
   }
   return null;
 }
 
+export function getPasswordChecks(value = '') {
+  const pw = typeof value === 'string' ? value : '';
+  return {
+    minLength: pw.length >= 8,
+    hasUpper: /[A-Z]/.test(pw),
+    hasSpecial: /[^A-Za-z0-9]/.test(pw),
+  };
+}
+
 export function validatePassword(value, fieldLabel = 'Password') {
-  if (typeof value !== 'string' || value.length < 6) {
-    return `${fieldLabel} must be at least 6 characters.`;
+  if (typeof value !== 'string') {
+    return `${fieldLabel} is required.`;
   }
   if (value.length > 128) {
     return `${fieldLabel} must be 128 characters or fewer.`;
+  }
+  const { minLength, hasUpper, hasSpecial } = getPasswordChecks(value);
+  if (!minLength || !hasUpper || !hasSpecial) {
+    return `${fieldLabel} must be at least 8 characters and include at least 1 uppercase letter and 1 special character.`;
   }
   return null;
 }

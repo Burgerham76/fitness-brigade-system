@@ -47,6 +47,7 @@ erDiagram
         PaymentStatus status "NOT NULL, default PENDING"
         text verifiedBy "nullable, snapshot"
         timestamp verifiedAt "nullable"
+        text rejectionReason "nullable"
         timestamp dateSubmitted "NOT NULL, default CURRENT_TIMESTAMP"
         timestamp createdAt "NOT NULL, default CURRENT_TIMESTAMP"
     }
@@ -81,6 +82,7 @@ erDiagram
         AssignmentSource assignedBy "NOT NULL, default MEMBER_REQUEST"
         text notes "nullable"
         text contactLink "nullable"
+        text rejectionReason "nullable"
         bool isDeleted "NOT NULL, default false"
         timestamp endedAt "nullable"
         timestamp dateSubmitted "NOT NULL, default CURRENT_TIMESTAMP"
@@ -105,6 +107,7 @@ erDiagram
     SystemSetting {
         int4 id PK "singleton, default 1"
         int4 monthlyFee "NOT NULL, default 1500"
+        int4 quarterlyFee "NOT NULL, default 4000"
         int4 yearlyFee "NOT NULL, default 15000"
         int4 dayPassFee "NOT NULL, default 200"
         text gcashName "NOT NULL, default FITNESS BRIGADE GYM CORP"
@@ -219,7 +222,7 @@ Stores all system accounts across the 5 RBAC roles (`MEMBER`, `STAFF`, `TRAINER`
 | `emergencyContactPhone` | `text` | YES | `NULL` | Member emergency contact number |
 | `specialty` | `text` | YES | `NULL` | Coaching specialization (Trainers) |
 | `contactLink` | `text` | YES | `NULL` | Messenger/Telegram/contact URL (Trainers) |
-| `plan` | `text` | YES | `'Monthly'::text` | Selected membership plan (`Monthly` / `Yearly`) |
+| `plan` | `text` | YES | `'Monthly'::text` | Selected membership plan (`Monthly` / `Quarterly` / `Yearly`) |
 | `membershipEnd` | `timestamp` | YES | `NULL` | Membership expiration timestamp |
 | `isDeleted` | `bool` | NO | `false` | Soft-delete flag to preserve historical records |
 | `deletedAt` | `timestamp` | YES | `NULL` | Timestamp when the account was archived |
@@ -230,7 +233,7 @@ Stores all system accounts across the 5 RBAC roles (`MEMBER`, `STAFF`, `TRAINER`
 | `createdAt` | `timestamp` | NO | `CURRENT_TIMESTAMP` | Account creation timestamp |
 | `updatedAt` | `timestamp` | NO | Prisma `@updatedAt` | Last profile/status update timestamp |
 
-### `Payment` (13 columns)
+### `Payment` (14 columns)
 Tracks membership and renewal payment submissions, receipt uploads, and staff verification.
 
 | Column | PostgreSQL Type | Nullable | Default / Constraint | Description |
@@ -238,7 +241,7 @@ Tracks membership and renewal payment submissions, receipt uploads, and staff ve
 | `id` | `text` | NO | PK, `cuid()` | Unique payment identifier |
 | `userId` | `text` | NO | FK → `User.id` (`CASCADE`) | Paying member ID |
 | `memberName` | `text` | NO | — | Member name snapshot at submission |
-| `plan` | `text` | NO | — | Membership plan paid (`Monthly` / `Yearly`) |
+| `plan` | `text` | NO | — | Membership plan paid (`Monthly` / `Quarterly` / `Yearly`) |
 | `amount` | `int4` | NO | — | Amount paid (PHP) |
 | `method` | `text` | NO | — | Payment channel (`GCash`, `Maya`, `Cash`, etc.) |
 | `referenceNumber` | `text` | NO | — | Transaction reference number |
@@ -246,6 +249,7 @@ Tracks membership and renewal payment submissions, receipt uploads, and staff ve
 | `status` | `PaymentStatus` | NO | `'PENDING'::"PaymentStatus"` | Verification state (`PENDING`, `VERIFIED`, `REJECTED`) |
 | `verifiedBy` | `text` | YES | `NULL` | Staff/Admin verifier snapshot (name + role) |
 | `verifiedAt` | `timestamp` | YES | `NULL` | Timestamp of verification or rejection |
+| `rejectionReason` | `text` | YES | `NULL` | Required explanation when payment proof is rejected |
 | `dateSubmitted` | `timestamp` | NO | `CURRENT_TIMESTAMP` | Date submitted by member |
 | `createdAt` | `timestamp` | NO | `CURRENT_TIMESTAMP` | Record creation timestamp |
 
@@ -273,7 +277,7 @@ Stores each trainer's weekly available coaching time slots.
 | `scheduleJson` | `jsonb` | NO | `'{}'::jsonb` | Day-to-time-slot map (e.g., Monday → `["6AM", "7AM"]`) |
 | `updatedAt` | `timestamp` | NO | Prisma `@updatedAt` | Last schedule update timestamp |
 
-### `CoachingEnrollment` (15 columns)
+### `CoachingEnrollment` (16 columns)
 Tracks member-requested coaching enrollments and admin-assigned trainer pairings.
 
 | Column | PostgreSQL Type | Nullable | Default / Constraint | Description |
@@ -289,6 +293,7 @@ Tracks member-requested coaching enrollments and admin-assigned trainer pairings
 | `assignedBy` | `AssignmentSource` | NO | `'MEMBER_REQUEST'::"AssignmentSource"` | Whether initiated by `MEMBER_REQUEST` or `ADMIN` |
 | `notes` | `text` | YES | `NULL` | Fitness goals or session notes |
 | `contactLink` | `text` | YES | `NULL` | Trainer contact link shared on acceptance |
+| `rejectionReason` | `text` | YES | `NULL` | Required reason when a coaching request is declined |
 | `isDeleted` | `bool` | NO | `false` | Soft-delete flag when coaching relationship is ended/reassigned |
 | `endedAt` | `timestamp` | YES | `NULL` | Timestamp when coaching enrollment was archived |
 | `dateSubmitted` | `timestamp` | NO | `CURRENT_TIMESTAMP` | Request/assignment creation date |
@@ -312,13 +317,14 @@ Standalone facility inventory and maintenance condition tracker.
 | `createdAt` | `timestamp` | NO | `CURRENT_TIMESTAMP` | Record creation timestamp |
 | `updatedAt` | `timestamp` | NO | Prisma `@updatedAt` | Last update timestamp |
 
-### `SystemSetting` (13 columns)
+### `SystemSetting` (14 columns)
 Singleton configuration table (`id = 1`) controlling pricing, payment accounts, and active promos.
 
 | Column | PostgreSQL Type | Nullable | Default / Constraint | Description |
 | :--- | :--- | :--- | :--- | :--- |
 | `id` | `int4` | NO | PK, `1` | Singleton primary key (`1`) |
 | `monthlyFee` | `int4` | NO | `1500` | Monthly membership price (PHP) |
+| `quarterlyFee` | `int4` | NO | `4000` | Quarterly (90-day) membership price (PHP) |
 | `yearlyFee` | `int4` | NO | `15000` | Yearly membership price (PHP) |
 | `dayPassFee` | `int4` | NO | `200` | Walk-in day pass price (PHP) |
 | `gcashName` | `text` | NO | `'FITNESS BRIGADE GYM CORP'::text` | Official GCash account name |
