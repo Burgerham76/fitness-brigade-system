@@ -277,7 +277,7 @@ router.post('/forgot-password', async (req, res) => {
       });
       if (!mailRes?.sent) {
         return res.status(502).json({
-          error: 'Unable to send password reset email right now. Please try again in a moment.',
+          error: `Unable to send password reset email right now (${mailRes?.error || 'delivery failed'}).`,
         });
       }
     }

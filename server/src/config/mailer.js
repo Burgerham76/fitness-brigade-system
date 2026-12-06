@@ -3,12 +3,14 @@ import nodemailer from 'nodemailer';
 let cachedTransporter = null;
 let loggedDisabled = false;
 
+const cleanEnv = (v) => String(v || '').trim().replace(/^['"]|['"]$/g, '').trim();
+
 export function isMailerConfigured() {
   const hasBrevo = Boolean(
-    process.env.BREVO_API_KEY?.trim() &&
-      (process.env.BREVO_SENDER_EMAIL?.trim() || process.env.SMTP_USER?.trim())
+    cleanEnv(process.env.BREVO_API_KEY) &&
+      (cleanEnv(process.env.BREVO_SENDER_EMAIL) || cleanEnv(process.env.SMTP_USER))
   );
-  const hasSmtp = Boolean(process.env.SMTP_USER?.trim() && process.env.SMTP_PASS?.trim());
+  const hasSmtp = Boolean(cleanEnv(process.env.SMTP_USER) && cleanEnv(process.env.SMTP_PASS));
   return hasBrevo || hasSmtp;
 }
 
@@ -44,9 +46,9 @@ function getTransporter() {
 }
 
 async function sendViaBrevo({ to, subject, html, text }) {
-  const apiKey = process.env.BREVO_API_KEY?.trim();
-  const senderEmail = process.env.BREVO_SENDER_EMAIL?.trim() || process.env.SMTP_USER?.trim();
-  const senderName = process.env.BREVO_SENDER_NAME?.trim() || 'Fitness Brigade';
+  const apiKey = cleanEnv(process.env.BREVO_API_KEY);
+  const senderEmail = cleanEnv(process.env.BREVO_SENDER_EMAIL) || cleanEnv(process.env.SMTP_USER);
+  const senderName = cleanEnv(process.env.BREVO_SENDER_NAME) || 'Fitness Brigade';
   if (!apiKey || !senderEmail) return null;
 
   try {
@@ -68,20 +70,21 @@ async function sendViaBrevo({ to, subject, html, text }) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      console.error(`[Mailer] Brevo error (${res.status}):`, data.message || JSON.stringify(data));
-      return { sent: false, error: data.message || `Brevo HTTP ${res.status}` };
+      const msg = data.message || `Brevo HTTP ${res.status}`;
+      console.error(`[Mailer] Brevo error (${res.status}):`, msg);
+      return { sent: false, error: `Brevo (${res.status}): ${msg}` };
     }
     return { sent: true, provider: 'brevo', messageId: data.messageId || null };
   } catch (err) {
     console.error('[Mailer] Brevo request error:', err.message);
-    return { sent: false, error: err.message };
+    return { sent: false, error: `Brevo network error: ${err.message}` };
   }
 }
 
 async function sendMail({ to, subject, html, text }) {
   if (!to) return { sent: false, skipped: true };
 
-  if (process.env.BREVO_API_KEY?.trim()) {
+  if (cleanEnv(process.env.BREVO_API_KEY)) {
     const brevoRes = await sendViaBrevo({ to, subject, html, text });
     if (brevoRes) return brevoRes;
   }
