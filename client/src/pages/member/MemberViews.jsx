@@ -10,7 +10,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { useStore } from '../../services/useStore';
-import { getDaysRemaining } from '../../utils/dates';
+import { addDaysToIsoDate, getDaysRemaining } from '../../utils/dates';
 import {
   Button,
   Card,
@@ -297,7 +297,7 @@ export default function MemberViews({ activeTab, setActiveTab }) {
     );
   }
 
-  // 2. PAY ONLINE
+  // 2. PAY ONLINE / RENEW & EXTEND MEMBERSHIP
   if (activeTab === 'payments') {
     const selectedAmount =
       payPlan === 'Yearly'
@@ -305,6 +305,8 @@ export default function MemberViews({ activeTab, setActiveTab }) {
         : payPlan === 'Quarterly'
           ? (settings.quarterlyFee ?? 4000)
           : settings.monthlyFee;
+    const extensionDays = payPlan === 'Yearly' ? 365 : payPlan === 'Quarterly' ? 90 : 30;
+    const projectedExpiry = addDaysToIsoDate(isActive ? currentUser?.membershipEnd : null, extensionDays);
 
     const handlePaySubmit = async (e) => {
       e.preventDefault();
@@ -339,9 +341,29 @@ export default function MemberViews({ activeTab, setActiveTab }) {
     return (
       <div className="space-y-6">
         <PageHeader
-          title="Pay Online"
-          subtitle="Transfer via GCash or Maya and submit your reference number for staff verification."
+          title={isActive ? 'Renew / Extend Membership' : 'Pay Online'}
+          subtitle={
+            isActive
+              ? 'Submit an online GCash or Maya renewal to stack extra days directly onto your active membership.'
+              : 'Transfer via GCash or Maya and submit your reference number for staff verification.'
+          }
         />
+
+        {isActive && currentUser?.membershipEnd && (
+          <Card className="p-4 border-emerald-200 bg-emerald-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wider text-emerald-700">
+                Active Membership Extension Preview
+              </p>
+              <p className="text-xs text-zinc-600 mt-1">
+                Paying for <strong className="text-[#0A0A0A]">{payPlan} (+{extensionDays} days)</strong> extends your membership from{' '}
+                <span className="font-mono-num font-semibold text-[#0A0A0A]">{currentUser.membershipEnd}</span> to{' '}
+                <span className="font-mono-num font-semibold text-emerald-700">{projectedExpiry}</span> once verified.
+              </p>
+            </div>
+            <StatusBadge status="ACTIVE" />
+          </Card>
+        )}
 
         <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
           {/* QR & Instructions */}
@@ -444,7 +466,7 @@ export default function MemberViews({ activeTab, setActiveTab }) {
               </div>
 
               <Button type="submit" size="lg" className="w-full sm:w-auto" disabled={paying}>
-                {paying ? 'Submitting...' : 'Submit for Verification'}
+                {paying ? 'Submitting...' : isActive ? 'Submit Renewal / Extension' : 'Submit for Verification'}
               </Button>
             </form>
           </Card>
@@ -507,11 +529,18 @@ export default function MemberViews({ activeTab, setActiveTab }) {
         bookedList.find((b) => String(b.schedule || '').trim().toLowerCase() === slotLabel.toLowerCase())?.status || null;
 
       const dayOrder = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+      const hourOrder = ['6AM', '7AM', '8AM', '9AM', '10AM', '11AM', '12PM', '1PM', '2PM', '3PM', '4PM', '5PM', '6PM', '7PM', '8PM'];
+      const manualBooked = sched.__booked && typeof sched.__booked === 'object' ? sched.__booked : {};
       const slots = [];
       for (const d of dayOrder) {
-        for (const hr of sched[d] || []) {
+        const mergedHours = Array.from(new Set([...(sched[d] || []), ...(manualBooked[d] || [])])).sort(
+          (a, b) => hourOrder.indexOf(a) - hourOrder.indexOf(b)
+        );
+        for (const hr of mergedHours) {
           const label = `${d} ${hr}`;
-          slots.push({ label, day: d, hour: hr, bookingStatus: findBooking(label) });
+          const isManualBooked = (manualBooked[d] || []).includes(hr);
+          const bookingStatus = isManualBooked ? 'Booked' : findBooking(label);
+          slots.push({ label, day: d, hour: hr, bookingStatus });
         }
       }
       if (slots.length === 0) {

@@ -57,10 +57,20 @@ router.get('/members', verifyToken, requireRole('STAFF', 'ADMIN', 'OWNER'), asyn
   }
 });
 
-// POST /api/users/members — Staff & Admin create member
+// POST /api/users/members — Staff & Admin create member (optional in-person immediate activation)
 router.post('/members', verifyToken, requireRole('STAFF', 'ADMIN'), async (req, res) => {
   try {
-    const { name, email, phone, address, emergencyContactName, emergencyContactPhone, plan } = req.body;
+    const {
+      name,
+      email,
+      phone,
+      address,
+      emergencyContactName,
+      emergencyContactPhone,
+      plan,
+      activateImmediately,
+      paymentMethod,
+    } = req.body;
     const validationError = firstError(
       validatePersonName(name, 'Full name'),
       validateEmail(email),
@@ -84,21 +94,72 @@ router.post('/members', verifyToken, requireRole('STAFF', 'ADMIN'), async (req, 
 
     const tempPassword = crypto.randomBytes(5).toString('hex');
     const passwordHash = await bcrypt.hash(tempPassword, 10);
+    const chosenPlan = normalizePlan(plan);
+    const shouldActivate = Boolean(activateImmediately);
+    const allowedMethods = ['Cash', 'GCash', 'Maya'];
+    const chosenMethod = allowedMethods.includes(paymentMethod) ? paymentMethod : 'Cash';
 
-    const member = await prisma.user.create({
-      data: {
-        name: name.trim(),
-        email: normalizedEmail,
-        passwordHash,
-        role: 'MEMBER',
-        status: 'PENDING',
-        plan: normalizePlan(plan),
-        avatar: getInitials(name),
-        phone: phone?.trim() || '',
-        address: address?.trim() || '',
-        emergencyContactName: emergencyContactName?.trim() || '',
-        emergencyContactPhone: emergencyContactPhone?.trim() || '',
-      },
+    const settings = shouldActivate
+      ? await prisma.systemSetting.findUnique({ where: { id: 1 } })
+      : null;
+
+    const member = await prisma.$transaction(async (tx) => {
+      let membershipEnd = null;
+      if (shouldActivate) {
+        const daysToAdd = chosenPlan === 'Yearly' ? 365 : chosenPlan === 'Quarterly' ? 90 : 30;
+        membershipEnd = new Date();
+        membershipEnd.setDate(membershipEnd.getDate() + daysToAdd);
+      }
+
+      const created = await tx.user.create({
+        data: {
+          name: name.trim(),
+          email: normalizedEmail,
+          passwordHash,
+          role: 'MEMBER',
+          status: shouldActivate ? 'ACTIVE' : 'PENDING',
+          plan: chosenPlan,
+          membershipEnd,
+          avatar: getInitials(name),
+          phone: phone?.trim() || '',
+          address: address?.trim() || '',
+          emergencyContactName: emergencyContactName?.trim() || '',
+          emergencyContactPhone: emergencyContactPhone?.trim() || '',
+        },
+      });
+
+      if (shouldActivate) {
+        const amount =
+          chosenPlan === 'Yearly'
+            ? (settings?.yearlyFee ?? 15000)
+            : chosenPlan === 'Quarterly'
+              ? (settings?.quarterlyFee ?? 4000)
+              : (settings?.monthlyFee ?? 1500);
+
+        await tx.payment.create({
+          data: {
+            userId: created.id,
+            memberName: created.name,
+            plan: chosenPlan,
+            amount,
+            method: chosenMethod,
+            referenceNumber: `IN-PERSON-${Date.now().toString().slice(-6)}`,
+            status: 'VERIFIED',
+            verifiedBy: `${req.user.name} (${req.user.role})`,
+            verifiedAt: new Date(),
+          },
+        });
+
+        await tx.notification.create({
+          data: {
+            userId: created.id,
+            title: 'Membership Activated (In-Person)',
+            message: `Your ${chosenPlan} membership (${chosenMethod}) is now ACTIVE until ${membershipEnd.toISOString().split('T')[0]}.`,
+          },
+        });
+      }
+
+      return created;
     });
 
     sendAccountCredentialsEmail({
@@ -115,11 +176,10 @@ router.post('/members', verifyToken, requireRole('STAFF', 'ADMIN'), async (req, 
   }
 });
 
-// PATCH /api/users/members/:id — System Admin only
+// PATCH /api/users/members/:id — System Admin only (member name is locked)
 router.patch('/members/:id', verifyToken, requireRole('ADMIN'), async (req, res) => {
   try {
     const {
-      name,
       email,
       phone,
       address,
@@ -130,7 +190,6 @@ router.patch('/members/:id', verifyToken, requireRole('ADMIN'), async (req, res)
     } = req.body;
     const hasNewPassword = newPassword !== undefined && String(newPassword).length > 0;
     const validationError = firstError(
-      name !== undefined ? validatePersonName(name, 'Full name') : null,
       email !== undefined ? validateEmail(email) : null,
       phone !== undefined ? validatePhone(phone, 'Phone number', { required: false }) : null,
       emergencyContactName !== undefined
@@ -173,7 +232,6 @@ router.patch('/members/:id', verifyToken, requireRole('ADMIN'), async (req, res)
     const updated = await prisma.user.update({
       where: { id: req.params.id },
       data: {
-        ...(name !== undefined ? { name: name.trim(), avatar: getInitials(name) } : {}),
         ...(nextEmail ? { email: nextEmail } : {}),
         ...(phone !== undefined ? { phone: phone.trim() } : {}),
         ...(address !== undefined ? { address: address.trim() } : {}),

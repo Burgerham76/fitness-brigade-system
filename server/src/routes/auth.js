@@ -348,14 +348,13 @@ router.get('/me', verifyToken, (req, res) => {
   return res.json({ user: sanitizeUser(req.user) });
 });
 
-// PATCH /api/auth/profile
+// PATCH /api/auth/profile (name is locked for identity integrity)
 router.patch('/profile', verifyToken, async (req, res) => {
   try {
-    const { name, email, phone, address, emergencyContactName, emergencyContactPhone, specialty, contactLink } = req.body;
+    const { email, phone, address, emergencyContactName, emergencyContactPhone, specialty, contactLink } = req.body;
     const canEditEmail = email !== undefined && req.user.role === 'MEMBER';
 
     const validationError = firstError(
-      name !== undefined ? validatePersonName(name, 'Full name') : null,
       canEditEmail ? validateEmail(email) : null,
       phone !== undefined ? validatePhone(phone, 'Phone number', { required: false }) : null,
       emergencyContactName !== undefined
@@ -387,7 +386,6 @@ router.patch('/profile', verifyToken, async (req, res) => {
     const updated = await prisma.user.update({
       where: { id: req.user.id },
       data: {
-        ...(name !== undefined ? { name: name.trim(), avatar: getInitials(name) } : {}),
         ...(nextEmail ? { email: nextEmail } : {}),
         ...(phone !== undefined ? { phone: phone.trim() } : {}),
         ...(address !== undefined ? { address: address.trim() } : {}),

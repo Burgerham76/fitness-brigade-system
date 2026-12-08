@@ -61,6 +61,8 @@ export default function AdminViews({ activeTab, setActiveTab }) {
     emergencyContactPhone: '',
     plan: 'Monthly',
     newPassword: '',
+    activateImmediately: false,
+    paymentMethod: 'Cash',
   });
 
   // Member + Assign Trainer modal
@@ -293,6 +295,8 @@ export default function AdminViews({ activeTab, setActiveTab }) {
         emergencyContactPhone: '',
         plan: 'Monthly',
         newPassword: '',
+        activateImmediately: false,
+        paymentMethod: 'Cash',
       });
       setMemberModalOpen(true);
     };
@@ -309,6 +313,8 @@ export default function AdminViews({ activeTab, setActiveTab }) {
         emergencyContactPhone: m.emergencyContactPhone || '',
         plan: m.plan || 'Monthly',
         newPassword: '',
+        activateImmediately: false,
+        paymentMethod: 'Cash',
       });
       setMemberModalOpen(true);
     };
@@ -319,7 +325,7 @@ export default function AdminViews({ activeTab, setActiveTab }) {
       setMemberError('');
       const hasNewPw = Boolean(editingMember && memberForm.newPassword?.length > 0);
       const err = firstError(
-        validatePersonName(memberForm.name, 'Full name'),
+        !editingMember ? validatePersonName(memberForm.name, 'Full name') : null,
         validateEmail(memberForm.email),
         validatePhone(memberForm.phone, 'Phone number', { required: false }),
         validatePersonName(memberForm.emergencyContactName, 'Emergency contact name', { required: false }),
@@ -333,10 +339,10 @@ export default function AdminViews({ activeTab, setActiveTab }) {
       actionLockRef.current = true;
       setSavingMember(true);
       try {
-        const { newPassword, ...rest } = memberForm;
+        const { newPassword, name, activateImmediately, paymentMethod, ...rest } = memberForm;
         const payload = editingMember
           ? { ...rest, ...(hasNewPw ? { newPassword } : {}) }
-          : rest;
+          : { ...rest, name, activateImmediately, paymentMethod };
         const res = editingMember
           ? await updateMember(editingMember.id, payload)
           : await createMember(payload);
@@ -527,9 +533,10 @@ export default function AdminViews({ activeTab, setActiveTab }) {
             )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <InputField
-                label="Full Name"
+                label={editingMember ? 'Full Name (Locked)' : 'Full Name'}
                 id="am-name"
-                required
+                required={!editingMember}
+                disabled={!!editingMember}
                 value={memberForm.name}
                 onChange={(e) => setMemberForm({ ...memberForm, name: e.target.value })}
               />
@@ -574,10 +581,39 @@ export default function AdminViews({ activeTab, setActiveTab }) {
               value={memberForm.plan}
               onChange={(e) => setMemberForm({ ...memberForm, plan: e.target.value })}
             >
-              <option value="Monthly">Monthly</option>
-              <option value="Quarterly">Quarterly</option>
-              <option value="Yearly">Yearly</option>
+              <option value="Monthly">Monthly — ₱{state.settings.monthlyFee.toLocaleString()}</option>
+              <option value="Quarterly">Quarterly — ₱{(state.settings.quarterlyFee ?? 4000).toLocaleString()}</option>
+              <option value="Yearly">Yearly — ₱{state.settings.yearlyFee.toLocaleString()}</option>
             </SelectField>
+            {!editingMember && (
+              <div className="p-3.5 rounded-lg bg-zinc-50 border border-zinc-200 space-y-3">
+                <label className="flex items-start gap-2.5 cursor-pointer">
+                  <input
+                    id="am-activate-now"
+                    type="checkbox"
+                    checked={Boolean(memberForm.activateImmediately)}
+                    onChange={(e) => setMemberForm({ ...memberForm, activateImmediately: e.target.checked })}
+                    className="mt-0.5 h-4 w-4 rounded border-zinc-300 accent-[#0A0A0A]"
+                  />
+                  <span className="text-xs leading-snug">
+                    <span className="font-semibold text-[#0A0A0A] block">Activate membership immediately (Paid in person)</span>
+                    <span className="text-zinc-500">Sets status to ACTIVE and logs a verified payment in the revenue ledger.</span>
+                  </span>
+                </label>
+                {memberForm.activateImmediately && (
+                  <SelectField
+                    label="In-Person Payment Method"
+                    id="am-pay-method"
+                    value={memberForm.paymentMethod}
+                    onChange={(e) => setMemberForm({ ...memberForm, paymentMethod: e.target.value })}
+                  >
+                    <option value="Cash">Cash</option>
+                    <option value="GCash">GCash</option>
+                    <option value="Maya">Maya</option>
+                  </SelectField>
+                )}
+              </div>
+            )}
             {editingMember && (
               <div>
                 <InputField

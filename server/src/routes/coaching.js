@@ -17,17 +17,31 @@ router.get('/schedules', verifyToken, async (_req, res) => {
     ]);
 
     const schedules = {};
+    const bookedSlots = {};
     for (const r of rows) {
-      schedules[r.trainerId] = r.scheduleJson || {};
+      const json = r.scheduleJson && typeof r.scheduleJson === 'object' ? r.scheduleJson : {};
+      schedules[r.trainerId] = json;
+      const manualBooked = json.__booked && typeof json.__booked === 'object' ? json.__booked : {};
+      for (const [day, hours] of Object.entries(manualBooked)) {
+        if (!Array.isArray(hours)) continue;
+        if (!bookedSlots[r.trainerId]) bookedSlots[r.trainerId] = [];
+        for (const hr of hours) {
+          bookedSlots[r.trainerId].push({ schedule: `${day} ${hr}`, status: 'Booked' });
+        }
+      }
     }
 
-    const bookedSlots = {};
     for (const e of activeEnrollments) {
       if (!bookedSlots[e.trainerId]) bookedSlots[e.trainerId] = [];
-      bookedSlots[e.trainerId].push({
-        schedule: e.schedule,
-        status: e.status === 'ACCEPTED' ? 'Booked' : 'Reserved',
-      });
+      const exists = bookedSlots[e.trainerId].some(
+        (b) => b.schedule.toLowerCase() === String(e.schedule || '').trim().toLowerCase()
+      );
+      if (!exists) {
+        bookedSlots[e.trainerId].push({
+          schedule: e.schedule,
+          status: e.status === 'ACCEPTED' ? 'Booked' : 'Reserved',
+        });
+      }
     }
 
     res.json({ schedules, bookedSlots });
@@ -110,7 +124,21 @@ router.post('/enrollments', verifyToken, requireRole('MEMBER'), requireActiveMem
         schedule: { equals: chosenSchedule, mode: 'insensitive' },
       },
     });
-    if (trainerSlotTaken) {
+    const trainerSchedRow = await prisma.trainerSchedule.findUnique({ where: { trainerId } });
+    const manualBooked =
+      trainerSchedRow?.scheduleJson &&
+      typeof trainerSchedRow.scheduleJson === 'object' &&
+      trainerSchedRow.scheduleJson.__booked &&
+      typeof trainerSchedRow.scheduleJson.__booked === 'object'
+        ? trainerSchedRow.scheduleJson.__booked
+        : {};
+    const manuallyMarkedBooked = Object.entries(manualBooked).some(
+      ([day, hours]) =>
+        Array.isArray(hours) &&
+        hours.some((hr) => `${day} ${hr}`.toLowerCase() === chosenSchedule.toLowerCase())
+    );
+
+    if (trainerSlotTaken || manuallyMarkedBooked) {
       return res.status(409).json({
         error: 'This schedule slot is already reserved or booked. Please choose another available slot.',
       });

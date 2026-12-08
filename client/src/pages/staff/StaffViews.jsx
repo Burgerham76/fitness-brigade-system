@@ -116,6 +116,8 @@ export default function StaffViews({ activeTab, setActiveTab }) {
     emergencyContactName: '',
     emergencyContactPhone: '',
     plan: 'Monthly',
+    activateImmediately: false,
+    paymentMethod: 'Cash',
   });
 
   const members = state.users.filter((u) => !u.isDeleted && u.role === 'MEMBER');
@@ -599,6 +601,8 @@ export default function StaffViews({ activeTab, setActiveTab }) {
       emergencyContactName: '',
       emergencyContactPhone: '',
       plan: 'Monthly',
+      activateImmediately: false,
+      paymentMethod: 'Cash',
     });
     setMemberModalOpen(true);
   };
@@ -771,10 +775,37 @@ export default function StaffViews({ activeTab, setActiveTab }) {
             value={memberForm.plan}
             onChange={(e) => setMemberForm({ ...memberForm, plan: e.target.value })}
           >
-            <option value="Monthly">Monthly</option>
-            <option value="Quarterly">Quarterly</option>
-            <option value="Yearly">Yearly</option>
+            <option value="Monthly">Monthly — ₱{state.settings.monthlyFee.toLocaleString()}</option>
+            <option value="Quarterly">Quarterly — ₱{(state.settings.quarterlyFee ?? 4000).toLocaleString()}</option>
+            <option value="Yearly">Yearly — ₱{state.settings.yearlyFee.toLocaleString()}</option>
           </SelectField>
+          <div className="p-3.5 rounded-lg bg-zinc-50 border border-zinc-200 space-y-3">
+            <label className="flex items-start gap-2.5 cursor-pointer">
+              <input
+                id="m-activate-now"
+                type="checkbox"
+                checked={Boolean(memberForm.activateImmediately)}
+                onChange={(e) => setMemberForm({ ...memberForm, activateImmediately: e.target.checked })}
+                className="mt-0.5 h-4 w-4 rounded border-zinc-300 accent-[#0A0A0A]"
+              />
+              <span className="text-xs leading-snug">
+                <span className="font-semibold text-[#0A0A0A] block">Activate membership immediately (Paid in person)</span>
+                <span className="text-zinc-500">Sets status to ACTIVE and logs a verified payment in the revenue ledger.</span>
+              </span>
+            </label>
+            {memberForm.activateImmediately && (
+              <SelectField
+                label="In-Person Payment Method"
+                id="m-pay-method"
+                value={memberForm.paymentMethod}
+                onChange={(e) => setMemberForm({ ...memberForm, paymentMethod: e.target.value })}
+              >
+                <option value="Cash">Cash</option>
+                <option value="GCash">GCash</option>
+                <option value="Maya">Maya</option>
+              </SelectField>
+            )}
+          </div>
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="secondary" onClick={() => setMemberModalOpen(false)} disabled={savingMember}>
               Cancel

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check } from 'lucide-react';
+import { CalendarCheck, Check } from 'lucide-react';
 import { useStore } from '../../services/useStore';
 import { Button, Card, PageHeader } from '../../components/ui/Primitives';
 
@@ -28,11 +28,36 @@ function ScheduleMatrixCard({
 
   const toggleSlot = (dayKey, hour) => {
     setDraft((prev) => {
-      const daySlots = prev[dayKey] || [];
-      const exists = daySlots.includes(hour);
+      const availSlots = prev[dayKey] || [];
+      const bookedMap = prev.__booked || {};
+      const bookedSlots = bookedMap[dayKey] || [];
+
+      const isAvail = availSlots.includes(hour);
+      const isBooked = bookedSlots.includes(hour);
+
+      // Cycle: Off-Duty -> Available -> Booked -> Off-Duty
+      if (!isAvail && !isBooked) {
+        return {
+          ...prev,
+          [dayKey]: [...availSlots, hour],
+        };
+      }
+      if (isAvail) {
+        return {
+          ...prev,
+          [dayKey]: availSlots.filter((h) => h !== hour),
+          __booked: {
+            ...bookedMap,
+            [dayKey]: [...bookedSlots, hour],
+          },
+        };
+      }
       return {
         ...prev,
-        [dayKey]: exists ? daySlots.filter((h) => h !== hour) : [...daySlots, hour],
+        __booked: {
+          ...bookedMap,
+          [dayKey]: bookedSlots.filter((h) => h !== hour),
+        },
       };
     });
   };
@@ -43,8 +68,8 @@ function ScheduleMatrixCard({
         title="Trainer Schedules"
         subtitle={
           fixedTrainerId
-            ? 'Interactive weekly timetable matrix. Click blocks to toggle your available coaching hours.'
-            : 'Interactive weekly timetable matrix. Staff and Admin can adjust availability on a trainer’s behalf.'
+            ? 'Click blocks to cycle status: Off-Duty → Available (Red) → Booked (Blue).'
+            : 'Click blocks to cycle status: Off-Duty → Available (Red) → Booked (Blue) on a trainer’s behalf.'
         }
         action={
           <Button onClick={() => activeTrainer && onSave(activeTrainer.id, draft)}>
@@ -86,6 +111,10 @@ function ScheduleMatrixCard({
               Available
             </span>
             <span className="inline-flex items-center gap-1.5">
+              <span className="w-3 h-3 rounded-xs bg-blue-600 inline-block" />
+              Booked
+            </span>
+            <span className="inline-flex items-center gap-1.5">
               <span className="w-3 h-3 rounded-xs bg-white border border-zinc-300 inline-block" />
               Off-Duty
             </span>
@@ -111,20 +140,25 @@ function ScheduleMatrixCard({
                     {hour}
                   </td>
                   {DAYS.map((d) => {
-                    const active = (draft[d.key] || []).includes(hour);
+                    const isAvail = (draft[d.key] || []).includes(hour);
+                    const isBooked = (draft.__booked?.[d.key] || []).includes(hour);
+                    const stateLabel = isBooked ? 'Booked' : isAvail ? 'Available' : 'Off-Duty';
                     return (
                       <td key={d.key} className="p-0.5 border-r border-zinc-200 last:border-r-0">
                         <button
                           type="button"
                           onClick={() => toggleSlot(d.key, hour)}
-                          aria-label={`${d.key} ${hour} ${active ? 'Available' : 'Off-Duty'}`}
+                          aria-label={`${d.key} ${hour} ${stateLabel}`}
+                          title={`${d.key} ${hour}: ${stateLabel} (click to cycle)`}
                           className={`w-full h-8 rounded-xs flex items-center justify-center transition cursor-pointer ${
-                            active
-                              ? 'bg-[#CC0000] text-white hover:bg-[#A80000]'
-                              : 'bg-white text-transparent hover:bg-zinc-100'
+                            isBooked
+                              ? 'bg-blue-600 text-white hover:bg-blue-700'
+                              : isAvail
+                                ? 'bg-[#CC0000] text-white hover:bg-[#A80000]'
+                                : 'bg-white text-transparent hover:bg-zinc-100'
                           }`}
                         >
-                          <Check className="w-3.5 h-3.5" />
+                          {isBooked ? <CalendarCheck className="w-3.5 h-3.5" /> : <Check className="w-3.5 h-3.5" />}
                         </button>
                       </td>
                     );

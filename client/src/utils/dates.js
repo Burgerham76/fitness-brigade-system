@@ -9,3 +9,9 @@ export function getDaysRemaining(dateStr) {
 export function getTodayIsoDate() {
   return new Date().toISOString().split('T')[0];
 }
+
+export function addDaysToIsoDate(baseDateStr, days) {
+  const base = baseDateStr ? new Date(baseDateStr + 'T00:00:00') : new Date();
+  base.setDate(base.getDate() + Number(days || 0));
+  return base.toISOString().split('T')[0];
+}

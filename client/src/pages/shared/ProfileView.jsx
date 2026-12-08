@@ -39,7 +39,6 @@ export default function ProfileView() {
     e.preventDefault();
     setProfileError('');
     const err = firstError(
-      validatePersonName(form.name, 'Full name'),
       currentUser?.role === 'MEMBER' ? validateEmail(form.email) : null,
       validatePhone(form.phone, 'Phone number', { required: false }),
       currentUser?.role === 'MEMBER'
@@ -58,7 +57,6 @@ export default function ProfileView() {
     setSavingProfile(true);
     try {
       const res = await updateProfile({
-        name: form.name.trim(),
         ...(currentUser?.role === 'MEMBER' ? { email: form.email.trim() } : {}),
         phone: form.phone.trim(),
         address: form.address.trim(),
@@ -149,13 +147,15 @@ export default function ProfileView() {
             )}
             <form onSubmit={handleProfileSubmit} noValidate className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <InputField
-                  label="Full Name"
-                  id="prof-name"
-                  required
-                  value={form.name}
-                  onChange={(e) => setForm({ ...form, name: e.target.value })}
-                />
+                <div>
+                  <InputField
+                    label="Full Name (Locked)"
+                    id="prof-name"
+                    disabled
+                    value={form.name}
+                    onChange={() => {}}
+                  />
+                </div>
                 <InputField
                   label="Phone Number"
                   id="prof-phone"
