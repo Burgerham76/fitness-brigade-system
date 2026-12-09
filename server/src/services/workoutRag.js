@@ -83,11 +83,12 @@ function pickExercises(pool, patterns, count = 4, used = new Set()) {
 
 function buildDeterministicRagPlan({ goal, bmi, daysPerWeek, context }) {
   const { bmiCategory, operational, unavailable, eligibleExercises, citations } = context;
+  const targetCount = daysPerWeek <= 3 ? 6 : 5;
   const templates =
     daysPerWeek === 2
       ? [
-          { day: 'Day 1 — Full Body Push & Squat', focus: 'Compound Strength + Core', patterns: ['push', 'legs', 'core'] },
-          { day: 'Day 2 — Full Body Pull & Conditioning', focus: 'Posterior Chain + Cardio', patterns: ['pull', 'legs', 'cardio'] },
+          { day: 'Day 1 — Full Body Strength A', focus: 'Horizontal/Vertical Push, Pull, Squat & Core', patterns: ['push', 'pull', 'legs', 'core'] },
+          { day: 'Day 2 — Full Body Strength B & Conditioning', focus: 'Hinge, Pull, Push & Cardio', patterns: ['legs', 'pull', 'push', 'cardio', 'conditioning'] },
         ]
       : daysPerWeek === 3
         ? [
@@ -110,10 +111,11 @@ function buildDeterministicRagPlan({ goal, bmi, daysPerWeek, context }) {
               { day: 'Day 5 — Full-Body Pump & Core', focus: 'Balanced Hypertrophy & Stability', patterns: ['push', 'pull', 'core'] },
             ];
 
+  const usedAcrossDays = new Set();
   const days = templates.map((t) => ({
     day: t.day,
     focus: t.focus,
-    exercises: pickExercises(eligibleExercises, t.patterns, 4, new Set()),
+    exercises: pickExercises(eligibleExercises, t.patterns, targetCount, usedAcrossDays),
   }));
 
   const usedLabels = Array.from(
@@ -132,21 +134,71 @@ function buildDeterministicRagPlan({ goal, bmi, daysPerWeek, context }) {
   };
 }
 
-function sanitizeDayPlan(days, unavailable) {
-  const blockedWords = unavailable.flatMap((u) =>
-    u.name
-      .toLowerCase()
-      .split(/\s+/)
-      .filter((w) => w.length >= 5)
-  );
-  return days.map((d) => ({
+const GENERIC_EQUIPMENT_WORDS = new Set([
+  'press', 'squat', 'bench', 'cable', 'pulley', 'machine', 'commercial', 'olympic',
+  'power', 'strength', 'cardio', 'functional', 'weights', 'weight', 'heavy',
+  'standard', 'incline', 'decline', 'seated', 'standing', 'chest', 'shoulder',
+  'shoulders', 'upper', 'lower', 'trainer', 'system', 'station', 'multi', 'combo',
+  'elite', 'series', 'fitness', 'muscle', 'total', 'plate', 'loaded', 'stack',
+  'single', 'double', 'vertical', 'horizontal', 'adjustable', 'flat', 'wide',
+]);
+
+function normalizeText(value) {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isExerciseBlocked(ex, unavailable, operational) {
+  const equipNorm = normalizeText(ex.equipmentUsed);
+  const fullText = normalizeText(`${ex.name || ''} ${ex.equipmentUsed || ''}`);
+
+  const operationalNames = operational.map((o) => normalizeText(o.name)).filter(Boolean);
+  const operationalTokens = new Set(operationalNames.flatMap((n) => n.split(' ')));
+  const matchesOperationalDirectly =
+    equipNorm === 'bodyweight' ||
+    operationalNames.some((opName) => equipNorm === opName || equipNorm.includes(opName) || (equipNorm.length >= 6 && opName.includes(equipNorm)));
+
+  for (const u of unavailable) {
+    const uNorm = normalizeText(u.name);
+    if (!uNorm) continue;
+
+    // 1. Exact or full-name match on the unavailable machine
+    if (fullText.includes(uNorm) || (equipNorm.length >= 6 && uNorm.includes(equipNorm) && !matchesOperationalDirectly)) {
+      return true;
+    }
+
+    // 2. Distinctive non-generic tokens that do not belong to any operational machine (e.g. "stairmaster", "climber", "ergometer")
+    const distinctiveTokens = uNorm
+      .split(' ')
+      .filter((w) => w.length >= 5 && !GENERIC_EQUIPMENT_WORDS.has(w) && !operationalTokens.has(w));
+    if (distinctiveTokens.some((tok) => fullText.includes(tok))) {
+      return true;
+    }
+
+    // 3. Distinctive 2-word equipment phrases checked against equipmentUsed only (e.g. "power rack", "squat cage", "flat bench")
+    if (!matchesOperationalDirectly && equipNorm) {
+      const words = uNorm.split(' ').filter((w) => w.length >= 3);
+      for (let i = 0; i < words.length - 1; i += 1) {
+        const bigram = `${words[i]} ${words[i + 1]}`;
+        if (!operationalNames.some((op) => op.includes(bigram)) && equipNorm.includes(bigram)) {
+          return true;
+        }
+      }
+    }
+  }
+
+  return false;
+}
+
+function sanitizeDayPlan(days, { unavailable, operational, eligibleExercises }, minExercisesPerDay = 4) {
+  const sanitized = days.map((d) => ({
     day: String(d.day || 'Training Day'),
     focus: String(d.focus || 'Balanced Training'),
     exercises: (Array.isArray(d.exercises) ? d.exercises : [])
-      .filter((ex) => {
-        const text = `${ex.name || ''} ${ex.equipmentUsed || ''}`.toLowerCase();
-        return !blockedWords.some((bw) => text.includes(bw));
-      })
+      .filter((ex) => !isExerciseBlocked(ex, unavailable, operational))
       .map((ex) => ({
         name: String(ex.name || 'Exercise'),
         setsReps: String(ex.setsReps || '3x10-12'),
@@ -154,6 +206,46 @@ function sanitizeDayPlan(days, unavailable) {
         cue: String(ex.cue || 'Control tempo with clean posture.'),
       })),
   }));
+
+  // Backfill any day that fell below minExercisesPerDay using operational eligibleExercises
+  const usedAcrossPlan = new Set(
+    sanitized.flatMap((d) => d.exercises.map((e) => normalizeText(e.name)))
+  );
+
+  for (const day of sanitized) {
+    if (day.exercises.length >= minExercisesPerDay) continue;
+    const usedOnDay = new Set(day.exercises.map((e) => normalizeText(e.name)));
+
+    for (const candidate of eligibleExercises) {
+      if (day.exercises.length >= minExercisesPerDay) break;
+      const candKey = normalizeText(candidate.name);
+      if (usedOnDay.has(candKey) || usedAcrossPlan.has(candKey)) continue;
+      day.exercises.push({
+        name: candidate.name,
+        setsReps: candidate.setsReps,
+        equipmentUsed: candidate.equipmentLabel,
+        cue: candidate.cue,
+      });
+      usedOnDay.add(candKey);
+      usedAcrossPlan.add(candKey);
+    }
+
+    // If still short, allow exercises used on another day as long as they aren't duplicated on this day
+    for (const candidate of eligibleExercises) {
+      if (day.exercises.length >= minExercisesPerDay) break;
+      const candKey = normalizeText(candidate.name);
+      if (usedOnDay.has(candKey)) continue;
+      day.exercises.push({
+        name: candidate.name,
+        setsReps: candidate.setsReps,
+        equipmentUsed: candidate.equipmentLabel,
+        cue: candidate.cue,
+      });
+      usedOnDay.add(candKey);
+    }
+  }
+
+  return sanitized;
 }
 
 export async function generateGroundedWorkout({ heightCm, weightKg, bmi, goal, daysPerWeek, equipmentRows }) {
@@ -163,6 +255,9 @@ export async function generateGroundedWorkout({ heightCm, weightKg, bmi, goal, d
   if (!apiKey) {
     return buildDeterministicRagPlan({ goal, bmi, daysPerWeek, context });
   }
+
+  const targetExercisesPerDay = daysPerWeek <= 3 ? 6 : 5;
+  const minExercisesPerDay = daysPerWeek <= 3 ? 5 : 4;
 
   const ai = new GoogleGenAI({ apiKey });
   const operationalList = context.operational
@@ -200,8 +295,9 @@ ELIGIBLE MOVEMENTS MENU (GROUNDED TO OPERATIONAL EQUIPMENT):
 ${exerciseMenu}
 
 Requirements:
-- Return exactly ${daysPerWeek} days in "days", with 4 exercises per day.
-- For each exercise include "name", "setsReps", "equipmentUsed" (exact machine name or Bodyweight), and a short form "cue".
+- Return exactly ${daysPerWeek} days in "days", with ${targetExercisesPerDay} exercises per day (covering balanced compound and accessory movement patterns for each day's focus, with no duplicate exercises on the same day).
+- You may pick movements from the Eligible Movements Menu OR prescribe additional evidence-based exercises that directly use any of the Operational Gym Equipment listed above (including specialized operational machines not in the menu) or Bodyweight.
+- For each exercise include "name", "setsReps", "equipmentUsed" (exact operational machine name or Bodyweight), and a short form "cue".
 - In "rationale", write 2 concise sentences citing the literature IDs (e.g. ACSM-2021-RT) and noting excluded machines if any.`;
 
   const responseSchema = {
@@ -262,8 +358,12 @@ Requirements:
       const parsed = JSON.parse(text);
       if (!Array.isArray(parsed.days) || parsed.days.length < 2) continue;
 
-      const sanitizedDays = sanitizeDayPlan(parsed.days.slice(0, daysPerWeek), context.unavailable);
-      if (sanitizedDays.some((d) => d.exercises.length === 0)) continue;
+      const sanitizedDays = sanitizeDayPlan(
+        parsed.days.slice(0, daysPerWeek),
+        context,
+        minExercisesPerDay
+      );
+      if (sanitizedDays.some((d) => d.exercises.length < minExercisesPerDay)) continue;
 
       const usedLabels = Array.from(
         new Set(sanitizedDays.flatMap((d) => d.exercises.map((e) => e.equipmentUsed)).filter(Boolean))
