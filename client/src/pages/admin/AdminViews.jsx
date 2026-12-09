@@ -162,7 +162,7 @@ export default function AdminViews({ activeTab, setActiveTab }) {
     return <TrainerSchedulesMatrix />;
   }
   if (activeTab === 'analytics') {
-    return <OwnerViews activeTab="dashboard" />;
+    return <OwnerViews activeTab="analytics" />;
   }
 
   // 1. OVERVIEW
